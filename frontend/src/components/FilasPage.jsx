@@ -326,15 +326,15 @@ function FunilCampanhas() {
   }, { enviadas: 0, entregues: 0, lidas: 0, erro: 0, responderam: 0, humano: 0, televendas: 0, lojas: 0 })
 
   const calcularReceita = async () => {
-    const nomes = linhas.map((c) => c.nome).filter(Boolean)
-    if (!nomes.length) return
+    const campanhas = linhas.filter((c) => c.nome).map((c) => ({ id: c.id || null, nome: c.nome }))
+    if (!campanhas.length) return
     setCalculando(true)
     setErroReceita('')
     try {
       const res = await fetch('/api/agente-ia/fila/campanhas/receita', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ inicio, fim, campanhas: nomes }),
+        body: JSON.stringify({ inicio, fim, campanhas }),
       })
       const payload = await res.json().catch(() => null)
       if (!res.ok) throw new Error(payload?.detail || `Erro ${res.status}`)
@@ -439,6 +439,10 @@ function FunilCampanhas() {
                     <td className="px-2 py-1.5">
                       {c.nome || c.id}
                       {c.enviadas === null && sub('criada antes do período: só as respostas')}
+                      {(() => {
+                        const outros = (daCampanha(c)?.templates || []).filter((t) => t !== c.nome)
+                        return outros.length ? sub(`template: ${outros.join(', ')}`) : null
+                      })()}
                     </td>
                     <td className={td}>{num(c.enviadas)}{c.erro ? sub(`${num(c.erro)} erro`) : null}</td>
                     <td className={td}>{num(c.entregues)}{sub(pct(c.entregues, c.enviadas))}</td>
@@ -457,6 +461,27 @@ function FunilCampanhas() {
                   </tr>
                 ))}
               </tbody>
+              {linhas.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold text-slate-800">
+                    <td className="px-2 py-1.5">Total ({linhas.length} campanhas)</td>
+                    <td className={td}>{num(total.enviadas)}{total.erro ? sub(`${num(total.erro)} erro`) : null}</td>
+                    <td className={td}>{num(total.entregues)}{sub(pct(total.entregues, total.enviadas))}</td>
+                    <td className={td}>{num(total.lidas)}{sub(pct(total.lidas, total.entregues))}</td>
+                    <td className={td}>{num(total.responderam)}{sub(pct(total.responderam, total.entregues))}</td>
+                    <td className={td}>{num(total.humano)}{sub(pct(total.humano, total.responderam))}</td>
+                    <td className={td}>{num(total.televendas)}</td>
+                    <td className={td}>{num(total.lojas)}</td>
+                    {totalReceita && <td className={td}>{num(totalReceita.pedidos)}</td>}
+                    {totalReceita && (
+                      <td className={td}>
+                        {brl.format(totalReceita.receita)}
+                        {totalReceita.pedidos ? sub(`${pct(totalReceita.pedidos, total.entregues)} conv.`) : null}
+                      </td>
+                    )}
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
           <p className="mt-3 text-xs text-slate-400">

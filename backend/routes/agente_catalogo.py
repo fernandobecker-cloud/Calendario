@@ -440,10 +440,15 @@ def funil_das_campanhas(
             "campanhas": agente_filas.juntar_funil(envios, respostas)}
 
 
+class CampanhaDoFunil(BaseModel):
+    id: str | None = None
+    nome: str
+
+
 class ReceitaDasCampanhas(BaseModel):
     inicio: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     fim: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
-    campanhas: list[str] = Field(..., min_length=1, max_length=300)
+    campanhas: list[CampanhaDoFunil] = Field(..., min_length=1, max_length=300)
 
 
 _receita_cache: dict[tuple, tuple[float, dict]] = {}
@@ -453,34 +458,52 @@ _receita_cache: dict[tuple, tuple[float, dict]] = {}
 def receita_das_campanhas(request: Request, corpo: ReceitaDasCampanhas):
     """Aba Filas: pedidos e receita por campanha, com a mesma regra da apuração NPI
     (open_data.calcular_npi_canal: compra até 7 dias depois do envio, último WhatsApp
-    da Omnichat antes da compra leva o pedido, com prioridade sobre email/SMS)."""
+    da Omnichat antes da compra leva o pedido, com prioridade sobre email/SMS).
+
+    A apuração trabalha por template. O nome do template nem sempre é o da campanha
+    (ex.: campanha 20261127_..._iPhone com template 20261126_..._iPhone, ou uma campanha
+    com dois templates), então cada campanha leva o próprio nome (envios do webhook) mais
+    os templates que as exportações ligam ao id dela."""
     import time as _time
 
     from backend.routes.open_data import calcular_npi_canal
     _exigir_admin(request)
     if corpo.fim < corpo.inicio:
         raise HTTPException(status_code=400, detail="A data final precisa ser depois da inicial.")
-    nomes = sorted({n.strip() for n in corpo.campanhas if n and n.strip()})
-    chave = (corpo.inicio, corpo.fim, tuple(nomes))
+    campanhas = [c for c in corpo.campanhas if c.nome.strip()]
+    chave = (corpo.inicio, corpo.fim, tuple(sorted((c.id or "", c.nome) for c in campanhas)))
     guardado = _receita_cache.get(chave)
     if guardado and _time.monotonic() - guardado[0] < 600:
         return guardado[1]
-    calculo = calcular_npi_canal(corpo.inicio, corpo.fim, nomes, janela_dias=7)
+    try:
+        por_id = omni_campanhas.templates_das_campanhas([c.id for c in campanhas if c.id])
+    except agente_planilha.PlanilhaErroBQ as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    # Cada template conta para uma campanha só (a primeira da lista que o usa).
+    dono: dict[str, str] = {}
+    for c in campanhas:
+        for t in [c.nome.strip(), *sorted(por_id.get(c.id or "", set()))]:
+            dono.setdefault(t, c.nome)
+    calculo = calcular_npi_canal(corpo.inicio, corpo.fim, sorted(dono), janela_dias=7)
     por_campanha: dict[str, dict] = {}
     for d in calculo["disparos"]:
-        if d["canal"] != "whatsapp_omni":
+        if d["canal"] != "whatsapp_omni" or d["disparo_id"] not in dono:
             continue
-        c = por_campanha.setdefault(d["disparo_id"], {"receita": 0.0, "pedidos": set()})
+        c = por_campanha.setdefault(dono[d["disparo_id"]], {"receita": 0.0, "pedidos": set()})
         c["receita"] += d["receita"]
         c["pedidos"] |= d["pedidos"]
+    templates: dict[str, list[str]] = {}
+    for t, nome in dono.items():
+        templates.setdefault(nome, []).append(t)
     resultado = {
         "inicio": corpo.inicio, "fim": corpo.fim, "janela_dias": 7,
         "ultimo_pedido": calculo.get("ultimo_pedido"),
-        "campanhas": {nome: {"receita": round(c["receita"], 2), "pedidos": len(c["pedidos"])}
-                      for nome, c in por_campanha.items()},
+        "campanhas": {c.nome: {"receita": round(por_campanha.get(c.nome, {}).get("receita", 0.0), 2),
+                               "pedidos": len(por_campanha.get(c.nome, {}).get("pedidos", ())),
+                               "templates": sorted(templates.get(c.nome, []))}
+                      for c in campanhas},
     }
     _receita_cache[chave] = (_time.monotonic(), resultado)
     if len(_receita_cache) > 20:
         _receita_cache.pop(next(iter(_receita_cache)))
     return resultado
-

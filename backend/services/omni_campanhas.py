@@ -62,8 +62,11 @@ _SCHEMA_MANUAL = [
     bigquery.SchemaField("arquivo", "STRING"),
     bigquery.SchemaField("carregado_em", "TIMESTAMP"),
     bigquery.SchemaField("carregado_por", "STRING"),
+    # Id da campanha na Omnichat: o nome do template nem sempre é o nome da campanha
+    # (o funil da aba Filas liga envios e campanhas por ele). Cargas antigas: nulo.
+    bigquery.SchemaField("campaign_id", "STRING"),
 ]
-_estado = {"tabela_ok": False}
+_estado = {"tabela_ok": False, "manual_ok": False}
 
 
 def tabela(nome: str) -> str:
@@ -105,8 +108,41 @@ def garantir_tabelas() -> None:
     _garantir_status()
     t = bigquery.Table(tabela(TABELA_PONTE), schema=_SCHEMA_PONTE)
     _cliente().create_table(t, exists_ok=True, timeout=_TIMEOUT_S)
-    t = bigquery.Table(tabela(TABELA_MANUAL), schema=_SCHEMA_MANUAL)
-    _cliente().create_table(t, exists_ok=True, timeout=_TIMEOUT_S)
+    _garantir_manual()
+
+
+def _garantir_manual() -> None:
+    """Cria a tabela das exportações e acrescenta colunas novas do schema numa tabela antiga."""
+    if _estado["manual_ok"]:
+        return
+    cliente = _cliente()
+    t = cliente.create_table(bigquery.Table(tabela(TABELA_MANUAL), schema=_SCHEMA_MANUAL),
+                             exists_ok=True, timeout=_TIMEOUT_S)
+    existentes = {f.name for f in t.schema}
+    faltam = [f for f in _SCHEMA_MANUAL if f.name not in existentes]
+    if faltam:
+        t.schema = list(t.schema) + faltam
+        cliente.update_table(t, ["schema"], timeout=_TIMEOUT_S)
+    _estado["manual_ok"] = True
+
+
+def templates_das_campanhas(ids: list[str]) -> dict[str, set[str]]:
+    """{id da campanha: templates usados nos envios dela}, pelas exportações subidas."""
+    ids = sorted({i for i in ids if i})
+    if not ids:
+        return {}
+    _garantir_manual()
+    sql = f"""SELECT DISTINCT campaign_id, template_title FROM `{tabela(TABELA_MANUAL)}`
+              WHERE campaign_id IN UNNEST(@ids) AND template_title IS NOT NULL"""
+    job = bigquery.QueryJobConfig(query_parameters=[bigquery.ArrayQueryParameter("ids", "STRING", ids)])
+    try:
+        linhas = _cliente().query(sql, job_config=job).result(timeout=_TIMEOUT_S)
+    except Exception as exc:
+        raise PlanilhaErroBQ(f"Falha ao ler os templates das campanhas no BigQuery: {exc}") from exc
+    resultado: dict[str, set[str]] = {}
+    for r in linhas:
+        resultado.setdefault(r["campaign_id"], set()).add(r["template_title"])
+    return resultado
 
 
 def receber_status(registros: list[dict[str, Any]]) -> dict[str, int]:
@@ -213,6 +249,7 @@ _COLUNAS_OMNI = {
     "read": ("read", "lida", "lido", "lidas"),
     "click": ("click", "clicked", "clique", "clicou", "cliques"),
     "status": ("status", "situação", "situacao"),
+    "campaign_id": ("campaign_id", "campanha_id", "id da campanha"),
 }
 _VERDADE = {"1", "true", "sim", "s", "yes", "y", "x"}
 
@@ -291,7 +328,7 @@ def salvar_envios_omni(caminho: str, nome_arquivo: str, usuario: str) -> dict[st
             mensagem = pegar(linha, "campaign_message_id") or hashlib.sha1(
                 f"{telefone}|{template}|{quando}".encode()).hexdigest()[:20]
             escritor.writerow([telefone, template, mensagem, quando, entregue, lida, _flag(pegar(linha, "click")),
-                               nome_arquivo[:200], agora, usuario])
+                               nome_arquivo[:200], agora, usuario, pegar(linha, "campaign_id") or None])
             gravadas += 1
             entregues += entregue
             templates.add(template)
@@ -299,6 +336,7 @@ def salvar_envios_omni(caminho: str, nome_arquivo: str, usuario: str) -> dict[st
         if not gravadas:
             raise EnviosInvalidos("Nenhuma linha com telefone, template e data válidos no arquivo.")
         saida.flush()
+        _garantir_manual()  # tabela antiga ganha a coluna campaign_id antes da carga
         job = bigquery.LoadJobConfig(schema=_SCHEMA_MANUAL, source_format=bigquery.SourceFormat.CSV,
                                      write_disposition=bigquery.WriteDisposition.WRITE_APPEND)
         try:
