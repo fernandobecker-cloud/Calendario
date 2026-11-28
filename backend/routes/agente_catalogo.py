@@ -22,6 +22,7 @@ import os
 import requests
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from backend.routes.filas_publico import chave_do_link
 from backend.services import agente_filas, agente_planilha, agente_site, agente_televendas, filas_alertas, omni_campanhas
@@ -437,3 +438,49 @@ def funil_das_campanhas(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"inicio": inicio, "fim": fim, "aviso_envios": aviso,
             "campanhas": agente_filas.juntar_funil(envios, respostas)}
+
+
+class ReceitaDasCampanhas(BaseModel):
+    inicio: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    fim: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    campanhas: list[str] = Field(..., min_length=1, max_length=300)
+
+
+_receita_cache: dict[tuple, tuple[float, dict]] = {}
+
+
+@router.post("/fila/campanhas/receita")
+def receita_das_campanhas(request: Request, corpo: ReceitaDasCampanhas):
+    """Aba Filas: pedidos e receita por campanha, com a mesma regra da apuração NPI
+    (open_data.calcular_npi_canal: compra até 7 dias depois do envio, último WhatsApp
+    da Omnichat antes da compra leva o pedido, com prioridade sobre email/SMS)."""
+    import time as _time
+
+    from backend.routes.open_data import calcular_npi_canal
+    _exigir_admin(request)
+    if corpo.fim < corpo.inicio:
+        raise HTTPException(status_code=400, detail="A data final precisa ser depois da inicial.")
+    nomes = sorted({n.strip() for n in corpo.campanhas if n and n.strip()})
+    chave = (corpo.inicio, corpo.fim, tuple(nomes))
+    guardado = _receita_cache.get(chave)
+    if guardado and _time.monotonic() - guardado[0] < 600:
+        return guardado[1]
+    calculo = calcular_npi_canal(corpo.inicio, corpo.fim, nomes, janela_dias=7)
+    por_campanha: dict[str, dict] = {}
+    for d in calculo["disparos"]:
+        if d["canal"] != "whatsapp_omni":
+            continue
+        c = por_campanha.setdefault(d["disparo_id"], {"receita": 0.0, "pedidos": set()})
+        c["receita"] += d["receita"]
+        c["pedidos"] |= d["pedidos"]
+    resultado = {
+        "inicio": corpo.inicio, "fim": corpo.fim, "janela_dias": 7,
+        "ultimo_pedido": calculo.get("ultimo_pedido"),
+        "campanhas": {nome: {"receita": round(c["receita"], 2), "pedidos": len(c["pedidos"])}
+                      for nome, c in por_campanha.items()},
+    }
+    _receita_cache[chave] = (_time.monotonic(), resultado)
+    if len(_receita_cache) > 20:
+        _receita_cache.pop(next(iter(_receita_cache)))
+    return resultado
+

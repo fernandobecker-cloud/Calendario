@@ -2095,10 +2095,13 @@ def calcular_npi_canal(
                 canal = channel.lower() if channel else "outros"
         soma(canal, amount, order_id, disparo_id, row, data_toque, data_janela)
 
+    datas_pedido = [r["purchase_date"] for r in orders_records if r.get("purchase_date") is not None]
     return {
         "canal_totais": {canal: round(valor, 2) for canal, valor in canal_totais.items()},
         "order_amounts": {oid: round(valor, 2) for oid, valor in order_amounts.items()},
         "disparos": list(disparos.values()),
+        # Até onde a Emarsys já tem pedidos (ela chega com atraso de alguns dias).
+        "ultimo_pedido": max(datas_pedido).isoformat() if datas_pedido else None,
     }
 
 

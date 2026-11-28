@@ -273,6 +273,12 @@ function pct(parte, todo) {
   return `${((parte / todo) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`
 }
 
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
+
+function dataBR(iso) {
+  return iso ? iso.split('-').reverse().join('/') : ''
+}
+
 function num(v) {
   return v === null || v === undefined ? '–' : v.toLocaleString('pt-BR')
 }
@@ -287,6 +293,12 @@ function FunilCampanhas() {
   const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [carregando, setCarregando] = useState(false)
+  // Pedidos e receita: consulta pesada (pedidos da Emarsys), só quando pedir.
+  const [receita, setReceita] = useState(null)
+  const [erroReceita, setErroReceita] = useState('')
+  const [calculando, setCalculando] = useState(false)
+
+  useEffect(() => { setReceita(null); setErroReceita('') }, [inicio, fim, soMkt])
 
   const carregar = useCallback(async () => {
     setCarregando(true)
@@ -313,6 +325,34 @@ function FunilCampanhas() {
     return t
   }, { enviadas: 0, entregues: 0, lidas: 0, erro: 0, responderam: 0, humano: 0, televendas: 0, lojas: 0 })
 
+  const calcularReceita = async () => {
+    const nomes = linhas.map((c) => c.nome).filter(Boolean)
+    if (!nomes.length) return
+    setCalculando(true)
+    setErroReceita('')
+    try {
+      const res = await fetch('/api/agente-ia/fila/campanhas/receita', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inicio, fim, campanhas: nomes }),
+      })
+      const payload = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(payload?.detail || `Erro ${res.status}`)
+      setReceita(payload)
+    } catch (err) {
+      setErroReceita(err instanceof Error ? err.message : 'Falhou.')
+    } finally {
+      setCalculando(false)
+    }
+  }
+  const daCampanha = (c) => receita?.campanhas?.[c.nome]
+  const totalReceita = receita
+    ? linhas.reduce((t, c) => {
+      const r = daCampanha(c)
+      return { pedidos: t.pedidos + (r?.pedidos || 0), receita: t.receita + (r?.receita || 0) }
+    }, { pedidos: 0, receita: 0 })
+    : null
+
   const td = 'px-2 py-1.5 text-right tabular-nums'
   const sub = (texto) => texto && <span className="block text-[11px] text-slate-400">{texto}</span>
 
@@ -336,10 +376,23 @@ function FunilCampanhas() {
             className="rounded-lg border border-slate-300 bg-white px-3 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-50">
             {carregando ? 'Carregando...' : 'Atualizar'}
           </button>
+          <button type="button" onClick={calcularReceita} disabled={calculando || !dados || linhas.length === 0}
+            className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1 text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
+            {calculando ? 'Calculando (até 1 min)...' : 'Calcular pedidos e receita'}
+          </button>
         </div>
       </div>
 
       {erro && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{erro}</p>}
+      {erroReceita && <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{erroReceita}</p>}
+      {receita && (
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+          Pedidos e receita: compras em até {receita.janela_dias} dias depois do envio, mesma regra da apuração NPI.
+          {receita.ultimo_pedido
+            ? ` A Emarsys tem pedidos até ${dataBR(receita.ultimo_pedido)}: envios mais recentes ainda vão ganhar receita.`
+            : ' A Emarsys ainda não tem pedidos para esse período.'}
+        </p>
+      )}
       {dados?.aviso_envios && (
         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           Sem os números de envio da Omnichat: {dados.aviso_envios}
@@ -356,9 +409,13 @@ function FunilCampanhas() {
             <Numero rotulo="Foram para humano" valor={num(total.humano)}
               detalhe={total.responderam ? `${pct(total.humano, total.responderam)} de quem respondeu` : null} />
             <Numero rotulo="Televendas · lojas" valor={`${num(total.televendas)} · ${num(total.lojas)}`} />
+            {totalReceita && (
+              <Numero rotulo="Pedidos · receita" valor={`${num(totalReceita.pedidos)} · ${brl.format(totalReceita.receita)}`}
+                detalhe={totalReceita.pedidos ? `ticket médio ${brl.format(totalReceita.receita / totalReceita.pedidos)}` : null} />
+            )}
           </div>
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className="w-full min-w-[960px] text-sm">
               <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-2 py-1.5">Campanha</th>
@@ -369,11 +426,13 @@ function FunilCampanhas() {
                   <th className="px-2 py-1.5 text-right">Para humano</th>
                   <th className="px-2 py-1.5 text-right">Televendas</th>
                   <th className="px-2 py-1.5 text-right">Lojas</th>
+                  {receita && <th className="px-2 py-1.5 text-right">Pedidos</th>}
+                  {receita && <th className="px-2 py-1.5 text-right">Receita</th>}
                 </tr>
               </thead>
               <tbody>
                 {linhas.length === 0 && (
-                  <tr><td colSpan={8} className="px-2 py-3 text-center text-slate-400">Nenhuma campanha no período.</td></tr>
+                  <tr><td colSpan={receita ? 10 : 8} className="px-2 py-3 text-center text-slate-400">Nenhuma campanha no período.</td></tr>
                 )}
                 {linhas.map((c) => (
                   <tr key={`${c.id}-${c.nome}`} className="border-t border-slate-100">
@@ -388,6 +447,13 @@ function FunilCampanhas() {
                     <td className={td}>{num(c.humano)}{sub(pct(c.humano, c.responderam))}</td>
                     <td className={td}>{num(c.televendas)}</td>
                     <td className={td}>{num(c.lojas)}</td>
+                    {receita && <td className={td}>{num(daCampanha(c)?.pedidos || 0)}</td>}
+                    {receita && (
+                      <td className={td}>
+                        {brl.format(daCampanha(c)?.receita || 0)}
+                        {daCampanha(c)?.pedidos ? sub(`${pct(daCampanha(c).pedidos, c.entregues) || ''} conv.`) : null}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -396,7 +462,9 @@ function FunilCampanhas() {
           <p className="mt-3 text-xs text-slate-400">
             Envios: campanhas criadas no período, números da Omnichat. Responderam: clientes (por telefone) que responderam à
             campanha no período. Para humano: desses, os encaminhados para um time do televendas ou de loja até 24 h depois
-            da resposta. Respostas e encaminhamentos só existem desde que o webhook da Omnichat foi ligado.
+            da resposta. Respostas e encaminhamentos só existem desde que o webhook da Omnichat foi ligado. Pedidos e
+            receita: pedidos da Emarsys de quem recebeu a campanha e comprou em até 7 dias; se recebeu mais de uma, vale a
+            última antes da compra (mesma regra e mesmos envios da aba Resultados NPI).
           </p>
         </>
       )}
