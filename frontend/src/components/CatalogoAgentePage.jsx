@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { extrairDetalheErro, formatarData } from './sacUtils'
 
+// Vão para o agente como variações (o Whizz lê dali), mas na tela já aparecem nas colunas.
+const VARIACOES_DE_PRECO = new Set(['Parcelamento no site', 'Preço na loja física'])
+
 // Aba "Catalogo do agente":
 //  - Planilha da campanha: o CRM sobe aqui os produtos e precos que o agente usa
 //    enquanto o site esta bloqueado pelo Akamai (plano B).
@@ -57,6 +60,7 @@ function TabelaVariantes({ produto }) {
           {ordenar(produto.variants || []).map((v, i) => {
             const pix = opcao(v, 'Pix')
             const cartao = opcao(v, 'Cartão de crédito')
+            const semJuros = opcao(v, 'Cartão de crédito sem juros')
             const desconto = descontoDe(v)
             const esgotado = !(v.quantity > 0)
             return (
@@ -70,7 +74,7 @@ function TabelaVariantes({ produto }) {
                   </span>
                   <span className="block text-xs text-slate-400">
                     SKU {v.objectId}
-                    {(v.variations || []).map((x) => ` · ${x.key}: ${x.value}`).join('')}
+                    {(v.variations || []).filter((x) => !VARIACOES_DE_PRECO.has(x.key)).map((x) => ` · ${x.key}: ${x.value}`).join('')}
                   </span>
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">{moeda(v.price)}</td>
@@ -78,6 +82,12 @@ function TabelaVariantes({ produto }) {
                 <td className="whitespace-nowrap px-3 py-2 text-right">{desconto ? pct.format(desconto) : '-'}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">{moeda(pix?.oneTimePayment)}</td>
                 <td className="whitespace-nowrap px-3 py-2">
+                  {semJuros && (
+                    <span className="mb-1 block">
+                      {semJuros.maxInstallments}x de {moeda(semJuros.installmentPrice)}
+                      <span className="block text-xs text-slate-400">total {moeda(semJuros.totalWithInterest)} · sem juros</span>
+                    </span>
+                  )}
                   {cartao ? (
                     <>
                       <span className="block">{cartao.maxInstallments}x de {moeda(cartao.installmentPrice)}</span>

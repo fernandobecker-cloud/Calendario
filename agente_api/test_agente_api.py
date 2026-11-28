@@ -576,3 +576,18 @@ class StatusDeCampanha(unittest.TestCase):
                          ("OUTGOING_DELIVERED", "5511999990000", "C4mp4nh41D", "D1sp4tch01"))
         self.assertTrue(reg["momento"].startswith("2026-10-13T14:32:05"))
         self.assertIsNone(reg["bruto"])
+
+
+class VariacoesComPreco(unittest.TestCase):
+    def test_parcelamento_e_loja_nas_variacoes(self):
+        linha = {"produto_id": "101101PR", "produto": "iPhone 18 Pro Max", "sku": "1", "variante": "512GB Glacial",
+                 "cor": "Glacial", "capacidade": "512GB", "preco_de": 13049.0, "preco_por": 12324.15,
+                 "preco_cartao": 14499.0, "preco_loja": 12324.15, "condicao_loja": "10x de R$ 1.449,90",
+                 "estoque": 3, "ativo": True}
+        outra = dict(linha, sku="2", variante="512GB Preto", cor="Preto")
+        p = planilha.produto_omnichat({"chave": "k", "linhas": [linha, outra]})
+        var = {v["key"]: v["value"] for v in p["mainVariant"]["variations"]}
+        self.assertTrue(var["Parcelamento no site"].startswith("10x de R$ 1.449,90 sem juros (total R$ 14.499,00)"))
+        self.assertEqual(var["Preço na loja física"], "R$ 12.324,15, 10x de R$ 1.449,90")
+        # Loja agrupada por capacidade: uma linha para as duas cores.
+        self.assertIn("- 512GB (Glacial, Preto): R$ 12.324,15, 10x de R$ 1.449,90", p["productDescription"])

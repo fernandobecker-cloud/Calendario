@@ -235,6 +235,19 @@ def _variante(linha: dict) -> dict:
     # Estoque em branco = o CRM nao controla: o agente considera disponivel.
     quantidade = int(estoque) if estoque is not None else 1
     variacoes = _variacoes(linha)
+    opcoes = opcoes_de_pagamento(
+        cartao,
+        parcelas=linha.get("parcelas"),
+        juros_mensal_pct=linha.get("juros_mes"),
+        preco_pix=pix,
+    )
+    # O Whizz responde pelos campos da variante e não achava o parcelamento nem o preço de
+    # loja (nem em installmentOptions nem na descrição). Nas variações ele lê.
+    parcelas_txt = _parcelamento_em_texto(opcoes)
+    if parcelas_txt:
+        variacoes.append({"key": "Parcelamento no site", "value": parcelas_txt})
+    if linha.get("preco_loja"):
+        variacoes.append({"key": "Preço na loja física", "value": _loja_em_texto(linha)})
     return {
         "objectId": str(linha["sku"]),
         "externalImageURL": linha.get("imagem") or None,
@@ -247,14 +260,26 @@ def _variante(linha: dict) -> dict:
         "quantity": quantidade,
         "sellerId": "1",
         "sellerName": "iPlace",
-        "installmentOptions": opcoes_de_pagamento(
-            cartao,
-            parcelas=linha.get("parcelas"),
-            juros_mensal_pct=linha.get("juros_mes"),
-            preco_pix=pix,
-        ),
+        "installmentOptions": opcoes,
         "variations": variacoes,
     }
+
+
+def _parcelamento_em_texto(opcoes: list[dict]) -> str:
+    partes = []
+    for opcao in opcoes:
+        n = opcao["maxInstallments"]
+        if opcao["name"] == "Pix" or n <= 1:
+            continue
+        juros = "com juros" if opcao["interest"] else "sem juros"
+        partes.append(f"{n}x de {_brl(opcao['installmentPrice'])} {juros} (total {_brl(opcao['totalWithInterest'])})")
+    return " ou ".join(partes)
+
+
+def _loja_em_texto(linha: dict) -> str:
+    texto = _brl(float(linha["preco_loja"]))
+    condicao = str(linha.get("condicao_loja") or "").strip()
+    return f"{texto}, {condicao}" if condicao else texto
 
 
 def _variante_so_loja(linha: dict) -> dict:
@@ -265,6 +290,7 @@ def _variante_so_loja(linha: dict) -> dict:
     loja = float(linha["preco_loja"])
     variacoes = _variacoes(linha)
     variacoes.append({"key": "Preço", "value": "somente loja física"})
+    variacoes.append({"key": "Preço na loja física", "value": _loja_em_texto(linha)})
     return {
         "objectId": str(linha["sku"]),
         "externalImageURL": linha.get("imagem") or None,
@@ -321,12 +347,16 @@ def _texto_loja(linhas: list[dict]) -> str:
     com_preco = [l for l in linhas if l.get("preco_loja")]
     if not com_preco:
         return ""
-    itens = []
+    grupos: dict[tuple, list[dict]] = {}
     for linha in com_preco:
-        texto = f"- {_nome_variante(linha)} (SKU {linha['sku']}): {_brl(float(linha['preco_loja']))}"
-        if linha.get("condicao_loja"):
-            texto += f", {linha['condicao_loja']}"
-        itens.append(texto)
+        chave = (linha.get("capacidade") or _nome_variante(linha), float(linha["preco_loja"]),
+                 str(linha.get("condicao_loja") or "").strip())
+        grupos.setdefault(chave, []).append(linha)
+    itens = []
+    for (capacidade, _preco, _condicao), grupo in grupos.items():
+        cores = ", ".join(dict.fromkeys(str(l.get("cor")) for l in grupo if l.get("cor")))
+        rotulo = f"{capacidade} ({cores})" if cores and grupo[0].get("capacidade") else capacidade
+        itens.append(f"- {rotulo}: {_loja_em_texto(grupo[0])}")
     texto = (
         "PREÇO NA LOJA FÍSICA (use somente se o cliente escolher comprar na loja; "
         "site e televendas usam o preço principal):\n" + "\n".join(itens)
