@@ -218,12 +218,34 @@ def calcular_periodo(periodo_id: int, request: Request, payload: CalcularPayload
     except _DB_ERRORS as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     salvos = {item["canal"]: item["receita"] for item in itens}
+    # Guarda a seleção para o botão "Atualizar" (sem ela o cálculo vale do mesmo jeito).
+    from backend.services import omni_campanhas
+    selecao_salva = True
+    try:
+        omni_campanhas.salvar_selecao(periodo_id, payload.template_titles, payload.janela_dias,
+                                      getattr(auth_user, "username", "") or "admin")
+    except Exception as exc:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning("npi: nao guardei a selecao do periodo %s: %s", periodo_id, exc)
+        selecao_salva = False
 
     return {
         "periodo_id": periodo_id,
+        "selecao_salva": selecao_salva,
         "valores_salvos": salvos,
         "outros_canais_nao_salvos": outros_canais,
     }
+
+
+@router.get("/periodos/selecoes")
+def selecoes_dos_periodos(request: Request) -> dict[str, Any]:
+    """Campanhas e janela do último "Calcular automaticamente" de cada período."""
+    from backend.services import omni_campanhas
+    _require_admin(request)
+    try:
+        return {"selecoes": omni_campanhas.ler_selecoes()}
+    except omni_campanhas.PlanilhaErroBQ as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post("/migrar-para-bigquery")

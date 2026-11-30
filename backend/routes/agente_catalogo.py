@@ -451,9 +451,6 @@ class ReceitaDasCampanhas(BaseModel):
     campanhas: list[CampanhaDoFunil] = Field(..., min_length=1, max_length=300)
 
 
-_receita_cache: dict[tuple, tuple[float, dict]] = {}
-
-
 @router.post("/fila/campanhas/receita")
 def receita_das_campanhas(request: Request, corpo: ReceitaDasCampanhas):
     """Aba Filas: pedidos e receita por campanha, com a mesma regra da apuração NPI
@@ -464,17 +461,13 @@ def receita_das_campanhas(request: Request, corpo: ReceitaDasCampanhas):
     (ex.: campanha 20261127_..._iPhone com template 20261126_..._iPhone, ou uma campanha
     com dois templates), então cada campanha leva o próprio nome (envios do webhook) mais
     os templates que as exportações ligam ao id dela."""
-    import time as _time
-
+    # Sem cache: só roda quando clicam no botão, e depois de subir uma exportação ou a base
+    # da Emarsys o resultado tem que mudar na hora.
     from backend.routes.open_data import calcular_npi_canal
     _exigir_admin(request)
     if corpo.fim < corpo.inicio:
         raise HTTPException(status_code=400, detail="A data final precisa ser depois da inicial.")
     campanhas = [c for c in corpo.campanhas if c.nome.strip()]
-    chave = (corpo.inicio, corpo.fim, tuple(sorted((c.id or "", c.nome) for c in campanhas)))
-    guardado = _receita_cache.get(chave)
-    if guardado and _time.monotonic() - guardado[0] < 600:
-        return guardado[1]
     try:
         por_id = omni_campanhas.templates_das_campanhas([c.id for c in campanhas if c.id])
     except agente_planilha.PlanilhaErroBQ as exc:
@@ -503,7 +496,4 @@ def receita_das_campanhas(request: Request, corpo: ReceitaDasCampanhas):
                                "templates": sorted(templates.get(c.nome, []))}
                       for c in campanhas},
     }
-    _receita_cache[chave] = (_time.monotonic(), resultado)
-    if len(_receita_cache) > 20:
-        _receita_cache.pop(next(iter(_receita_cache)))
     return resultado

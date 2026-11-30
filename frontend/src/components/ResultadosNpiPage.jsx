@@ -202,10 +202,18 @@ function TemplateSelector({ selecionados, onToggle }) {
   )
 }
 
-function CalcularAutomaticoForm({ periodos, onCalculado, onCancelar }) {
+function CalcularAutomaticoForm({ periodos, selecoes = {}, onCalculado, onCancelar }) {
   const [periodoId, setPeriodoId] = useState(periodos[0]?.id ?? '')
   const [selecionados, setSelecionados] = useState(() => new Set())
   const [janelaDias, setJanelaDias] = useState(7)
+  const salva = selecoes[periodoId]
+
+  // Ao trocar de período, já vem marcado o que foi usado no último cálculo dele.
+  useEffect(() => {
+    if (!salva) return
+    setSelecionados(new Set(salva.template_titles))
+    setJanelaDias(salva.janela_dias || 7)
+  }, [periodoId]) // eslint-disable-line react-hooks/exhaustive-deps
   const [calculando, setCalculando] = useState(false)
   const [erro, setErro] = useState('')
   const [resultado, setResultado] = useState(null)
@@ -277,6 +285,12 @@ function CalcularAutomaticoForm({ periodos, onCalculado, onCancelar }) {
           />
         </label>
       </div>
+      {salva && (
+        <p className="text-xs text-slate-500">
+          Marcadas as {salva.template_titles.length} campanhas do último cálculo deste período
+          {salva.atualizado_em ? ` (${new Date(salva.atualizado_em).toLocaleString('pt-BR')})` : ''}.
+        </p>
+      )}
       <TemplateSelector selecionados={selecionados} onToggle={toggleTemplate} />
       <div className="flex gap-3">
         <button type="submit" disabled={calculando} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
@@ -894,8 +908,27 @@ export default function ResultadosNpiPage({ currentRole }) {
   const [mostrarCalcular, setMostrarCalcular] = useState(false)
   const [mostrarRegional, setMostrarRegional] = useState(false)
   const [mostrarRelatorioApple, setMostrarRelatorioApple] = useState(false)
+  const [selecoes, setSelecoes] = useState({})
+  const [atualizando, setAtualizando] = useState('')
+  const [msgAtualizar, setMsgAtualizar] = useState('')
+  const [mostrarAtualizar, setMostrarAtualizar] = useState(false)
+  const [paraAtualizar, setParaAtualizar] = useState(() => new Set())
 
   const isAdmin = currentRole === 'admin'
+
+  // Campanhas e janela do último "Calcular automaticamente" de cada período.
+  const carregarSelecoes = useCallback(async () => {
+    if (!isAdmin) return
+    try {
+      const res = await fetch('/api/open-data/npi/periodos/selecoes')
+      const payload = await res.json().catch(() => null)
+      if (res.ok) setSelecoes(payload?.selecoes || {})
+    } catch {
+      // sem as seleções, o botão Atualizar só não aparece
+    }
+  }, [isAdmin])
+
+  useEffect(() => { carregarSelecoes() }, [carregarSelecoes])
 
   const carregar = useCallback(async () => {
     setLoading(true)
@@ -943,6 +976,58 @@ export default function ResultadosNpiPage({ currentRole }) {
     }
   }, [carregar])
 
+  const periodosComSelecao = (dados?.periodos ?? []).filter((p) => selecoes[p.id]?.template_titles?.length)
+
+  // Período "aberto": as vendas da janela depois do fim ainda podem chegar. Fechado
+  // (ex.: setembro) vem desmarcado, para não mexer num número já fechado.
+  const aberto = (p) => {
+    const fim = new Date(`${String(p.end_date).slice(0, 10)}T23:59:59`)
+    fim.setDate(fim.getDate() + (selecoes[p.id]?.janela_dias || 7) + 3)  // +3: atraso da Emarsys
+    return fim >= new Date()
+  }
+  const abrirAtualizar = () => {
+    setParaAtualizar(new Set(periodosComSelecao.filter(aberto).map((p) => p.id)))
+    setMsgAtualizar('')
+    setMostrarAtualizar(true)
+  }
+  const alternarAtualizar = (id) => setParaAtualizar((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
+  // Recalcula, um de cada vez, os períodos marcados (com as campanhas salvas de cada um).
+  const atualizarTudo = async () => {
+    const escolhidos = periodosComSelecao.filter((p) => paraAtualizar.has(p.id))
+    if (!escolhidos.length) return
+    setMsgAtualizar('')
+    setErro('')
+    let feitos = 0
+    try {
+      for (const [i, p] of escolhidos.entries()) {
+        setAtualizando(`Atualizando ${p.nome} (${i + 1} de ${escolhidos.length})...`)
+        const s = selecoes[p.id]
+        const res = await fetch(`/api/open-data/npi/periodos/${p.id}/calcular`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ template_titles: s.template_titles, janela_dias: s.janela_dias || 7 }),
+        })
+        const payload = await res.json().catch(() => null)
+        if (!res.ok) throw new Error(`${p.nome}: ${extrairDetalheErro(payload) || `HTTP ${res.status}`}`)
+        feitos += 1
+      }
+      setMsgAtualizar(`${feitos} período(s) atualizado(s) às ${new Date().toLocaleTimeString('pt-BR')}.`)
+      setMostrarAtualizar(false)
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : 'Erro ao atualizar.')
+    } finally {
+      setAtualizando('')
+      await carregar()
+      carregarSelecoes()
+    }
+  }
+
   if (loading) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 lg:px-8">
@@ -980,8 +1065,6 @@ export default function ResultadosNpiPage({ currentRole }) {
 
       {isAdmin && dados?.storage === 'sheets' && <MigrarBigQuery />}
 
-      {isAdmin && <FontesOmni />}
-
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Receita por canal e período</h2>
@@ -992,6 +1075,16 @@ export default function ResultadosNpiPage({ currentRole }) {
                 className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 + Adicionar período
+              </button>
+            )}
+            {isAdmin && periodosComSelecao.length > 0 && !mostrarAtualizar && (
+              <button
+                onClick={abrirAtualizar}
+                disabled={!!atualizando}
+                title="Recalcula os períodos escolhidos com as campanhas do último cálculo de cada um"
+                className="rounded-lg border border-slate-900 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-50"
+              >
+                {atualizando ? 'Atualizando...' : '↻ Atualizar'}
               </button>
             )}
             {isAdmin && !mostrarCalcular && periodos.length > 0 && (
@@ -1021,6 +1114,46 @@ export default function ResultadosNpiPage({ currentRole }) {
           </div>
         </div>
 
+        {mostrarAtualizar && (
+          <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-300 bg-slate-50 p-4">
+            <p className="text-xs text-slate-500">
+              Recalcula os períodos marcados com as campanhas e a janela do último cálculo de cada um, e
+              <strong> sobrescreve</strong> os valores deles. Os períodos já fechados vêm desmarcados.
+            </p>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {periodosComSelecao.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-sm text-slate-700">
+                  <input type="checkbox" checked={paraAtualizar.has(p.id)} onChange={() => alternarAtualizar(p.id)}
+                    disabled={!!atualizando} />
+                  <span>
+                    {p.nome} <span className="text-slate-400">({formatarPeriodo(p)})</span>
+                    <span className="block text-xs text-slate-400">
+                      {selecoes[p.id].template_titles.length} campanhas · janela {selecoes[p.id].janela_dias} dias
+                      {aberto(p) ? '' : ' · fechado'}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-3">
+              <button type="button" onClick={atualizarTudo} disabled={!!atualizando || paraAtualizar.size === 0}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
+                {atualizando ? 'Atualizando...' : `Atualizar ${paraAtualizar.size} período(s)`}
+              </button>
+              <button type="button" onClick={() => setMostrarAtualizar(false)} disabled={!!atualizando}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-50">
+                Fechar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(atualizando || msgAtualizar) && (
+          <p className={`mb-3 rounded-lg px-3 py-2 text-xs ${atualizando ? 'bg-indigo-50 text-indigo-700' : 'bg-emerald-50 text-emerald-700'}`}>
+            {atualizando || msgAtualizar}
+          </p>
+        )}
+
         {mostrarNovoPeriodo && (
           <NovoPeriodoForm
             onCriado={() => { setMostrarNovoPeriodo(false); carregar() }}
@@ -1031,7 +1164,8 @@ export default function ResultadosNpiPage({ currentRole }) {
         {mostrarCalcular && (
           <CalcularAutomaticoForm
             periodos={periodos}
-            onCalculado={carregar}
+            selecoes={selecoes}
+            onCalculado={() => { carregar(); carregarSelecoes() }}
             onCancelar={() => setMostrarCalcular(false)}
           />
         )}
@@ -1130,6 +1264,8 @@ export default function ResultadosNpiPage({ currentRole }) {
           <p className="mt-3 text-xs text-slate-400">Valores lançados manualmente pelo time de CRM.</p>
         )}
       </section>
+
+      {isAdmin && <div className="mt-6"><FontesOmni /></div>}
     </div>
   )
 }

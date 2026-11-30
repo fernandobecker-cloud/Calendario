@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 TABELA_STATUS = "omni_campanha_status"
 TABELA_PONTE = "emarsys_telefones"
 TABELA_MANUAL = "omni_envios_manual"  # exportação da Omnichat subida pelo portal (envios antigos)
+TABELA_SELECAO = "npi_periodo_templates"  # campanhas marcadas no último cálculo de cada período NPI
 _TIMEOUT_S = 120
 
 _SCHEMA_STATUS = [
@@ -382,3 +383,61 @@ def situacao() -> dict[str, Any]:
     for m in manual:
         m.update(carregado_em=m["carregado_em"].isoformat(), de=m["de"].isoformat(), ate=m["ate"].isoformat())
     return {"ponte": p, "status_7d": [{**s, "dia": s["dia"].isoformat()} for s in status], "manual": manual}
+
+
+# --- Seleção de campanhas por período NPI -------------------------------------
+# O "Calcular automaticamente" guarda aqui as campanhas e a janela usadas, para o
+# botão "Atualizar" da aba Resultados NPI recalcular sem marcar tudo de novo.
+
+_SCHEMA_SELECAO = [
+    bigquery.SchemaField("periodo_id", "INTEGER"),
+    bigquery.SchemaField("template_titles", "STRING", mode="REPEATED"),
+    bigquery.SchemaField("janela_dias", "INTEGER"),
+    bigquery.SchemaField("atualizado_em", "TIMESTAMP"),
+    bigquery.SchemaField("atualizado_por", "STRING"),
+]
+
+
+def _garantir_selecao() -> None:
+    if _estado.get("selecao_ok"):
+        return
+    _cliente().create_table(bigquery.Table(tabela(TABELA_SELECAO), schema=_SCHEMA_SELECAO),
+                            exists_ok=True, timeout=_TIMEOUT_S)
+    _estado["selecao_ok"] = True
+
+
+def salvar_selecao(periodo_id: int, template_titles: list[str], janela_dias: int, usuario: str) -> None:
+    _garantir_selecao()
+    sql = f"""
+    MERGE `{tabela(TABELA_SELECAO)}` t
+    USING (SELECT @periodo_id AS periodo_id) s ON t.periodo_id = s.periodo_id
+    WHEN MATCHED THEN UPDATE SET template_titles = @templates, janela_dias = @janela,
+      atualizado_em = CURRENT_TIMESTAMP(), atualizado_por = @usuario
+    WHEN NOT MATCHED THEN INSERT (periodo_id, template_titles, janela_dias, atualizado_em, atualizado_por)
+      VALUES (@periodo_id, @templates, @janela, CURRENT_TIMESTAMP(), @usuario)"""
+    job = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("periodo_id", "INT64", int(periodo_id)),
+        bigquery.ArrayQueryParameter("templates", "STRING", sorted(set(template_titles))),
+        bigquery.ScalarQueryParameter("janela", "INT64", int(janela_dias)),
+        bigquery.ScalarQueryParameter("usuario", "STRING", usuario or ""),
+    ])
+    try:
+        _cliente().query(sql, job_config=job).result(timeout=_TIMEOUT_S)
+    except Exception as exc:
+        raise PlanilhaErroBQ(f"Falha ao guardar as campanhas do período no BigQuery: {exc}") from exc
+
+
+def ler_selecoes() -> dict[int, dict[str, Any]]:
+    _garantir_selecao()
+    linhas = _consulta(f"SELECT periodo_id, template_titles, janela_dias, atualizado_em, atualizado_por "
+                       f"FROM `{tabela(TABELA_SELECAO)}`")
+    return {
+        int(r["periodo_id"]): {
+            "template_titles": list(r["template_titles"] or []),
+            "janela_dias": int(r["janela_dias"] or 7),
+            "atualizado_em": r["atualizado_em"].isoformat() if r.get("atualizado_em") else None,
+            "atualizado_por": r.get("atualizado_por"),
+        }
+        for r in linhas if r.get("periodo_id") is not None
+    }
+
