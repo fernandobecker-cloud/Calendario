@@ -4,6 +4,7 @@ import dayGridPlugin from '@fullcalendar/daygrid'
 import interactionPlugin from '@fullcalendar/interaction'
 import BriefingsPanel from './components/BriefingsPanel'
 import PerfilClientePage from './components/PerfilClientePage'
+import CargaVendasPage from './components/CargaVendasPage'
 
 const CHANNEL_COLORS = {
   email: '#0071E3',
@@ -52,6 +53,7 @@ const CAMPANHAS_MENU_ITEMS = [
 
 const ADM_MENU_ITEMS = [
   { key: 'open-data', label: 'Open Data Emarsys' },
+  { key: 'carga-vendas', label: 'Carga de Vendas' },
   { key: 'automation-results', label: 'Resultados de Automacoes' },
   { key: 'open-data-explorer', label: 'Explorador de Tabelas' },
   { key: 'comparativo-crm', label: 'Comparativo CRM' },
@@ -4201,6 +4203,7 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'comparativo-crm' && renderComparativoCRMView()}
           {activeView === 'campanha-detalhe' && renderCampanhaDetalheView()}
           {activeView === 'perfil-cliente' && <PerfilClientePage />}
+          {activeView === 'carga-vendas' && <CargaVendasPage />}
           {activeView === 'apple-lover' && renderAppleLoverView()}
           {activeView === 'acessorios' && renderAcessoriosView()}
           {activeView === 'cupom' && renderCupomView()}
