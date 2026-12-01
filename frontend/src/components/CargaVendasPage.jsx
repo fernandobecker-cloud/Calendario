@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import { extrairDetalheErro } from './sacUtils'
 
+// Campos do relatório de vendas, na ordem da extração. [nome, obrigatório]
+const COLUNAS = [
+  ['Data Completa', true],
+  ['Cód Filial', true],
+  ['Des Filial', false],
+  ['Canal', true],
+  ['Negócio', false],
+  ['Unidade de Negócio', false],
+  ['Status Pedidos', true],
+  ['Cód. Produto', false],
+  ['Desc. Produto', false],
+  ['Número Pedido', true],
+  ['Vlr Pedidos Captados', true],
+]
+
 const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const n = (v) => Number(v || 0).toLocaleString('pt-BR')
 const dia = (iso) => (iso || '').split('-').reverse().join('/')
@@ -101,6 +116,21 @@ export default function CargaVendasPage() {
           Suba o relatório de vendas (.xlsx ou .csv) com a coluna <b>Número Pedido</b>. Só os <b>dias que estão no
           arquivo</b> são substituídos na tabela; os outros dias ficam como estão.
         </p>
+        <div className="mt-3 rounded-xl bg-slate-50 px-4 py-3 text-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Campos para selecionar na extração</p>
+          <ol className="mt-2 grid list-decimal gap-x-8 gap-y-0.5 pl-5 text-slate-700 sm:grid-cols-2">
+            {COLUNAS.map(([nome, obrigatoria]) => (
+              <li key={nome}>
+                {nome}
+                {obrigatoria ? <span className="text-rose-600"> *</span> : null}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-xs text-slate-500">
+            <span className="text-rose-600">*</span> obrigatório. A ordem das colunas não importa. Período: os dias que
+            quiser atualizar (o mês inteiro também pode).
+          </p>
+        </div>
         <label className={`mt-4 inline-flex cursor-pointer items-center rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 ${ocupado ? 'pointer-events-none opacity-50' : ''}`}>
           Escolher arquivo
           <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={escolher} disabled={!!ocupado} />
