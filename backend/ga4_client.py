@@ -20,8 +20,10 @@ from google.analytics.data_v1beta.types import (
 )
 from google.oauth2.service_account import Credentials
 
+from backend.services import ga4_regras
+
 GOOGLE_SERVICE_ACCOUNT = os.getenv("GOOGLE_SERVICE_ACCOUNT", "").strip()
-CRM_REGEX = r"(?i).*(email|crm|sms|whatsapp|push).*"
+# Termos de CRM (origem/midia) e acoes com cupom: editaveis no portal, ver backend/services/ga4_regras.py
 GA4_TIMEOUT_SECONDS = 30
 ABANDONED_CART_COUPONS = [
     "CARRINHO-100",
@@ -120,7 +122,7 @@ def _build_crm_filter() -> FilterExpression:
             field_name="sessionSourceMedium",
             string_filter=Filter.StringFilter(
                 match_type=Filter.StringFilter.MatchType.FULL_REGEXP,
-                value=CRM_REGEX,
+                value=ga4_regras.crm_regex(),
             ),
         )
     )
@@ -132,7 +134,7 @@ def _build_first_user_crm_filter() -> FilterExpression:
             field_name="firstUserSourceMedium",
             string_filter=Filter.StringFilter(
                 match_type=Filter.StringFilter.MatchType.FULL_REGEXP,
-                value=CRM_REGEX,
+                value=ga4_regras.crm_regex(),
             ),
         )
     )
@@ -771,3 +773,83 @@ def get_automation_revenue_by_campaign(
         })
 
     return {"items": items, "start_date": start, "end_date": end}
+
+
+def get_coupon_actions(property_id: str, start_date: str, end_date: str) -> dict[str, Any]:
+    """Pedidos e receita de cada acao com cupom (regras do portal), separando sessoes
+    via CRM e fora do CRM. `receita_somada` = parte fora do CRM das acoes marcadas
+    para somar na Receita GA4 (a parte via CRM ja esta nas compras de sessoes CRM)."""
+    import re as _re
+    start = _validate_iso_date(start_date)
+    end = _validate_iso_date(end_date)
+    regras = ga4_regras.carregar()
+    vazio = {"transactions": 0, "purchaseRevenue": 0.0}
+    acoes: list[dict[str, Any]] = []
+    periodo = _normalize_period_to_today(start, end)
+    client = _get_ga4_client() if periodo else None
+    property_resource = _resolve_property_resource(property_id) if periodo else None
+
+    for acao in regras["acoes"]:
+        tipo = acao["tipo"]
+        resumo = {"crm": dict(vazio), "nao_crm": dict(vazio)}
+        por_cupom: dict[str, dict[str, Any]] = {}
+        if periodo:
+            if tipo == "prefixo":
+                coupon_filter = FilterExpression(filter=Filter(
+                    field_name="orderCoupon",
+                    string_filter=Filter.StringFilter(
+                        match_type=Filter.StringFilter.MatchType.PARTIAL_REGEXP,
+                        value="^(" + "|".join(_re.escape(c) for c in acao["cupons"]) + ")",
+                        case_sensitive=False,
+                    ),
+                ))
+            else:
+                coupon_filter = _build_in_list_filter("orderCoupon", acao["cupons"])
+            purchase_filter = FilterExpression(filter=Filter(
+                field_name="eventName",
+                string_filter=Filter.StringFilter(match_type=Filter.StringFilter.MatchType.EXACT, value="purchase"),
+            ))
+            request = RunReportRequest(
+                property=property_resource,
+                dimensions=[Dimension(name="orderCoupon"), Dimension(name="sessionSourceMedium")],
+                metrics=[Metric(name="transactions"), Metric(name="purchaseRevenue")],
+                date_ranges=[DateRange(start_date=periodo[0], end_date=periodo[1])],
+                dimension_filter=FilterExpression(and_group=FilterExpressionList(expressions=[coupon_filter, purchase_filter])),
+                limit=100000,
+            )
+            for row in _run_report(request, client).rows:
+                cupom = (row.dimension_values[0].value or "").strip().upper()
+                lado = "crm" if ga4_regras.eh_crm(row.dimension_values[1].value) else "nao_crm"
+                tx = int(row.metric_values[0].value or 0)
+                rev = float(row.metric_values[1].value or 0.0)
+                if tipo == "prefixo":
+                    # Cupons de uso unico: agrupa pelo prefixo cadastrado.
+                    cupom = next((c for c in acao["cupons"] if cupom.startswith(c)), cupom)
+                resumo[lado]["transactions"] += tx
+                resumo[lado]["purchaseRevenue"] += rev
+                item = por_cupom.setdefault(cupom, {"coupon": cupom, "crm": dict(vazio), "nao_crm": dict(vazio)})
+                item[lado]["transactions"] += tx
+                item[lado]["purchaseRevenue"] += rev
+
+        def _fechar(d: dict[str, Any]) -> dict[str, Any]:
+            tx = d["crm"]["transactions"] + d["nao_crm"]["transactions"]
+            rev = d["crm"]["purchaseRevenue"] + d["nao_crm"]["purchaseRevenue"]
+            for lado in ("crm", "nao_crm"):
+                d[lado]["purchaseRevenue"] = round(d[lado]["purchaseRevenue"], 2)
+            d["transactions"] = tx
+            d["purchaseRevenue"] = round(rev, 2)
+            d["average_ticket"] = round(rev / tx, 2) if tx else 0.0
+            return d
+
+        item = _fechar({**acao, **resumo})
+        item["by_coupon"] = sorted((_fechar(c) for c in por_cupom.values()), key=lambda c: -c["purchaseRevenue"])
+        acoes.append(item)
+
+    receita_somada = round(sum(a["nao_crm"]["purchaseRevenue"] for a in acoes if a["soma"]), 2)
+    return {
+        "start_date": start,
+        "end_date": end,
+        "termos": regras["termos"],
+        "acoes": acoes,
+        "receita_somada": receita_somada,
+    }

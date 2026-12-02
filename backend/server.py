@@ -32,6 +32,7 @@ from backend.ga4_client import (
     get_crm_assisted_conversions,
     get_abandoned_cart_coupon_orders,
     get_automation_revenue_by_campaign,
+    get_coupon_actions,
     get_coupon_orders,
     get_crm_ltv,
     get_crm_monthly_report,
@@ -969,6 +970,41 @@ def ga4_coupon_orders(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Falha ao consultar Google Analytics Data API") from exc
+
+
+@app.get("/api/ga4/acoes-cupom")
+def ga4_acoes_cupom(
+    start: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    property_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    effective_property_id = (property_id or "").strip() or GA4_PROPERTY_ID
+    if not effective_property_id:
+        raise HTTPException(status_code=500, detail="Variavel GA4_PROPERTY_ID nao configurada")
+    try:
+        return get_coupon_actions(effective_property_id, start, end)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Falha ao consultar Google Analytics Data API") from exc
+
+
+@app.get("/api/ga4/regras")
+def ga4_regras_ler(_: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+    from backend.services import ga4_regras
+    return {**ga4_regras.carregar(), "ultima_alteracao": ga4_regras.metadados(), "padrao": ga4_regras.PADRAO}
+
+
+@app.put("/api/ga4/regras")
+def ga4_regras_salvar(dados: dict[str, Any] = Body(...), admin: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
+    from backend.services import ga4_regras
+    try:
+        regras = ga4_regras.salvar(dados, admin.username)
+    except ga4_regras.RegrasInvalidas as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao gravar regras: {exc}") from exc
+    return {**regras, "ultima_alteracao": ga4_regras.metadados()}
 
 
 @app.get("/api/ga4/automation-revenue-by-campaign")

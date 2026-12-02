@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from 'react'
+import { Fragment, useState, useCallback, useMemo, useEffect } from 'react'
 import {
   ResponsiveContainer, LineChart, Line,
   BarChart, Bar, LabelList,
@@ -206,12 +206,12 @@ export default function ResultadoGeralPage({ currentRole }) {
         const [atribuida, ga4, abandoned, daily] = await Promise.all([
           fetchJson(`/api/open-data/emarsys/monthly-revenue?${params}`),
           fetchJson(`/api/ga4/crm/monthly?year=${year}&month=${month}`),
-          fetchJson(`/api/ga4/abandoned-cart-coupons?start=${startDate}&end=${endDate || startDate}&crm_scope=non_crm`),
+          fetchJson(`/api/ga4/acoes-cupom?start=${startDate}&end=${endDate || startDate}`),
           fetchJson(`/api/open-data/emarsys/daily-revenue?${dailyParams}`),
         ])
 
         const purchaseCrm = Number(ga4.data?.current_year?.purchaseRevenue || 0)
-        const purchaseNonCrm = Number(abandoned.data?.purchaseRevenue || 0)
+        const purchaseNonCrm = Number(abandoned.data?.receita_somada || 0)
 
         setExecutivoData({
           atribuida: atribuida.ok ? atribuida.data : null,
@@ -363,7 +363,7 @@ export default function ResultadoGeralPage({ currentRole }) {
             />
           )}
           {activeView === 'direta' && (
-            <DiretaDetalhadaView startDate={startDate} endDate={endDate} refreshKey={diretaRefreshKey} />
+            <DiretaDetalhadaView startDate={startDate} endDate={endDate} refreshKey={diretaRefreshKey} currentRole={currentRole} />
           )}
         </main>
       </div>
@@ -775,7 +775,7 @@ function ExecutivoView({ data, loading, canalAtribuida, canalLoading, canalError
           </article>
           <article className="rounded-xl border border-slate-200 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Carrinho Abandonado (não CRM)
+              Ações com cupom (fora do CRM)
             </h3>
             <p className="mt-2 text-xl font-bold text-slate-900">
               {formatCurrency(direta.purchaseNonCrm)}
@@ -1010,10 +1010,290 @@ function AtribuidaDetalhadaView({ data, loading, byChannel, topProdutos, topCate
   )
 }
 
-function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
+const nfmt = (v) => new Intl.NumberFormat('pt-BR').format(Number(v || 0))
+
+// Tabela "de onde vem" da Receita GA4: compras de sessoes CRM + parte fora do CRM
+// de cada acao com cupom marcada para somar.
+function OrigemReceitaGa4({ summary, acoes }) {
+  const somadas = (acoes?.acoes || []).filter((a) => a.soma)
+  const termos = acoes?.termos || []
+  const total = summary.totalRevenue || 0
+  const pct = (v) => (total ? `${((v / total) * 100).toFixed(1)}%` : '—')
+  return (
+    <table className="mt-4 w-full max-w-2xl text-sm">
+      <thead className="text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th className="py-1.5">De onde vem</th>
+          <th className="py-1.5 text-right">Pedidos</th>
+          <th className="py-1.5 text-right">Receita</th>
+          <th className="py-1.5 text-right">%</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        <tr>
+          <td className="py-1.5">
+            Compras de sessões CRM
+            {termos.length > 0 && <span className="block text-xs text-slate-400">origem/mídia com: {termos.join(', ')}</span>}
+          </td>
+          <td className="py-1.5 text-right text-slate-400">—</td>
+          <td className="py-1.5 text-right">{formatCurrency(summary.purchaseRevenue)}</td>
+          <td className="py-1.5 text-right text-slate-500">{pct(summary.purchaseRevenue)}</td>
+        </tr>
+        {somadas.map((a) => (
+          <tr key={a.nome}>
+            <td className="py-1.5">
+              {a.nome}
+              <span className="block text-xs text-slate-400">cupom, compras fora do CRM</span>
+            </td>
+            <td className="py-1.5 text-right">{nfmt(a.nao_crm.transactions)}</td>
+            <td className="py-1.5 text-right">{formatCurrency(a.nao_crm.purchaseRevenue)}</td>
+            <td className="py-1.5 text-right text-slate-500">{pct(a.nao_crm.purchaseRevenue)}</td>
+          </tr>
+        ))}
+        <tr className="font-semibold">
+          <td className="py-1.5">Total</td>
+          <td />
+          <td className="py-1.5 text-right">{formatCurrency(total)}</td>
+          <td className="py-1.5 text-right text-slate-500">{total ? '100%' : '—'}</td>
+        </tr>
+      </tbody>
+    </table>
+  )
+}
+
+const ACAO_VAZIA = { nome: '', tipo: 'exato', cupons: [], soma: true }
+
+// Regras da Receita GA4: termos de origem/midia do CRM e acoes com cupom. Admin edita.
+function RegrasGa4({ isAdmin, onSalvo }) {
+  const [aberto, setAberto] = useState(false)
+  const [regras, setRegras] = useState(null)
+  const [rascunho, setRascunho] = useState(null)
+  const [novoTermo, setNovoTermo] = useState('')
+  const [erro, setErro] = useState('')
+  const [salvando, setSalvando] = useState(false)
+
+  const carregar = useCallback(async () => {
+    setErro('')
+    try {
+      const res = await fetch('/api/ga4/regras')
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.detail || `Erro ${res.status}`)
+      setRegras(json)
+    } catch (e) {
+      setErro(e.message)
+    }
+  }, [])
+
+  useEffect(() => { if (aberto && !regras) carregar() }, [aberto, regras, carregar])
+
+  const editar = () => setRascunho({
+    termos: [...regras.termos],
+    acoes: regras.acoes.map((a) => ({ ...a, cuponsTexto: a.cupons.join(', ') })),
+  })
+
+  const salvar = async () => {
+    setErro('')
+    setSalvando(true)
+    try {
+      const corpo = {
+        termos: rascunho.termos,
+        acoes: rascunho.acoes.map(({ cuponsTexto, ...a }) => ({
+          ...a, cupons: (cuponsTexto || '').split(/[\s,;]+/).filter(Boolean),
+        })),
+      }
+      const res = await fetch('/api/ga4/regras', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.detail || `Erro ${res.status}`)
+      setRegras({ ...regras, ...json })
+      setRascunho(null)
+      onSalvo?.()
+    } catch (e) {
+      setErro(e.message)
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  const setAcao = (i, campo, valor) => setRascunho((r) => ({
+    ...r, acoes: r.acoes.map((a, j) => (j === i ? { ...a, [campo]: valor } : a)),
+  }))
+  const addTermo = () => {
+    const t = novoTermo.trim().toLowerCase()
+    if (t && !rascunho.termos.includes(t)) setRascunho((r) => ({ ...r, termos: [...r.termos, t] }))
+    setNovoTermo('')
+  }
+
+  const ult = regras?.ultima_alteracao
+  const input = 'rounded-lg border border-slate-300 px-2 py-1 text-sm'
+
+  return (
+    <div className="mt-4">
+      <button onClick={() => setAberto(!aberto)} className="text-sm font-medium text-indigo-600 hover:underline">
+        {aberto ? '▾' : '▸'} Regras: o que entra na Receita GA4
+      </button>
+      {aberto && (
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+          {erro && <p className="mb-3 text-rose-700">{erro}</p>}
+          {!regras ? (
+            <p className="text-slate-500">Carregando…</p>
+          ) : !rascunho ? (
+            <>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Sessão é CRM quando a origem/mídia contém</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {regras.termos.map((t) => (
+                  <span key={t} className="rounded-full bg-white px-3 py-0.5 text-slate-700 ring-1 ring-slate-200">{t}</span>
+                ))}
+              </div>
+              <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Ações com cupom</p>
+              <ul className="mt-2 space-y-1 text-slate-700">
+                {regras.acoes.map((a) => (
+                  <li key={a.nome}>
+                    <b>{a.nome}</b>: {a.tipo === 'prefixo' ? 'começa com ' : ''}{a.cupons.join(', ')}
+                    <span className="text-slate-500"> · {a.soma ? 'soma na Receita GA4 (compras fora do CRM)' : 'só acompanhamento'}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 text-xs text-slate-500">
+                Os termos valem para tudo que separa CRM no GA4 (receita, funil, assistidas, LTV) e também mudam os meses anteriores.
+                {ult ? ` Última alteração: ${new Date(ult.atualizado_em).toLocaleString('pt-BR')} por ${ult.atualizado_por}.` : ' Usando as regras padrão.'}
+              </p>
+              {isAdmin && (
+                <button onClick={editar} className="mt-3 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
+                  Editar regras
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Sessão é CRM quando a origem/mídia contém</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {rascunho.termos.map((t) => (
+                  <span key={t} className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-0.5 text-slate-700 ring-1 ring-slate-200">
+                    {t}
+                    <button onClick={() => setRascunho((r) => ({ ...r, termos: r.termos.filter((x) => x !== t) }))}
+                      className="text-slate-400 hover:text-rose-600" title="Remover">×</button>
+                  </span>
+                ))}
+                <input value={novoTermo} onChange={(e) => setNovoTermo(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTermo() } }}
+                  placeholder="novo termo" className={`${input} w-32`} />
+                <button onClick={addTermo} className="text-sm text-indigo-600 hover:underline">+ adicionar</button>
+              </div>
+
+              <p className="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">Ações com cupom</p>
+              <div className="mt-2 space-y-3">
+                {rascunho.acoes.map((a, i) => (
+                  <div key={i} className="grid gap-2 rounded-lg bg-white p-3 ring-1 ring-slate-200 md:grid-cols-[180px_130px_minmax(0,1fr)_auto_auto] md:items-center">
+                    <input value={a.nome} onChange={(e) => setAcao(i, 'nome', e.target.value)} placeholder="Nome da ação" className={input} />
+                    <select value={a.tipo} onChange={(e) => setAcao(i, 'tipo', e.target.value)} className={input}>
+                      <option value="exato">Cupom exato</option>
+                      <option value="prefixo">Começa com</option>
+                    </select>
+                    <input value={a.cuponsTexto ?? ''} onChange={(e) => setAcao(i, 'cuponsTexto', e.target.value)}
+                      placeholder="Cupons separados por vírgula" className={input} />
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                      <input type="checkbox" checked={a.soma} onChange={(e) => setAcao(i, 'soma', e.target.checked)} />
+                      Soma na receita
+                    </label>
+                    <button onClick={() => setRascunho((r) => ({ ...r, acoes: r.acoes.filter((_, j) => j !== i) }))}
+                      className="text-xs text-rose-600 hover:underline">Remover</button>
+                  </div>
+                ))}
+                <button onClick={() => setRascunho((r) => ({ ...r, acoes: [...r.acoes, { ...ACAO_VAZIA, cuponsTexto: '' }] }))}
+                  className="text-sm text-indigo-600 hover:underline">+ nova ação</button>
+              </div>
+              <p className="mt-3 text-xs text-slate-500">
+                "Soma na receita" acrescenta só as compras com o cupom que vieram de fora do CRM; as que vieram do CRM já estão nas compras de sessões CRM.
+              </p>
+              <div className="mt-4 flex gap-3">
+                <button onClick={salvar} disabled={salvando}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                  {salvando ? 'Salvando…' : 'Salvar regras'}
+                </button>
+                <button onClick={() => { setRascunho(null); setErro('') }} disabled={salvando} className="text-sm text-slate-500 hover:underline">
+                  Cancelar
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function AcoesCupomSection({ data, loading, error }) {
+  const [aberta, setAberta] = useState(null)
+  const th = 'px-3 py-2 text-right'
+  const td = 'px-3 py-2 text-right'
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
+      <h2 className="text-lg font-semibold text-slate-900">Ações com cupom</h2>
+      <p className="text-sm text-slate-600">
+        Pedidos com os cupons de cada ação no período, separados entre sessões via CRM e fora do CRM. Clique na ação para ver por cupom.
+      </p>
+      {error && <p className="mt-4 text-sm text-rose-700">{error}</p>}
+      {loading ? (
+        <p className="mt-4 text-sm text-slate-600">Carregando ações com cupom...</p>
+      ) : !data?.acoes?.length ? (
+        <p className="mt-4 text-sm text-slate-600">Sem dados para o período.</p>
+      ) : (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Ação</th>
+                <th className={th}>Pedidos</th>
+                <th className={th}>Receita</th>
+                <th className={th}>Ticket médio</th>
+                <th className={th}>Via CRM</th>
+                <th className={th}>Fora do CRM</th>
+                <th className="px-3 py-2">Na Receita GA4</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {data.acoes.map((a) => (
+                <Fragment key={a.nome}>
+                  <tr onClick={() => setAberta(aberta === a.nome ? null : a.nome)} className="cursor-pointer hover:bg-slate-50">
+                    <td className="px-3 py-2">
+                      <span className="font-medium text-slate-900">{aberta === a.nome ? '▾' : '▸'} {a.nome}</span>
+                      <span className="block text-xs text-slate-400">{a.tipo === 'prefixo' ? 'começa com ' : ''}{a.cupons.join(', ')}</span>
+                    </td>
+                    <td className={td}>{nfmt(a.transactions)}</td>
+                    <td className={td}>{formatCurrency(a.purchaseRevenue)}</td>
+                    <td className={td}>{formatCurrency(a.average_ticket)}</td>
+                    <td className={td}>{formatCurrency(a.crm.purchaseRevenue)}<span className="block text-xs text-slate-400">{nfmt(a.crm.transactions)} ped.</span></td>
+                    <td className={td}>{formatCurrency(a.nao_crm.purchaseRevenue)}<span className="block text-xs text-slate-400">{nfmt(a.nao_crm.transactions)} ped.</span></td>
+                    <td className="px-3 py-2 text-xs text-slate-600">{a.soma ? 'Soma (fora do CRM)' : 'Só acompanhamento'}</td>
+                  </tr>
+                  {aberta === a.nome && (a.by_coupon.length ? a.by_coupon.map((c) => (
+                    <tr key={`${a.nome}-${c.coupon}`} className="bg-slate-50/60 text-slate-600">
+                      <td className="px-3 py-1.5 pl-8">{a.tipo === 'prefixo' ? `${c.coupon}…` : c.coupon}</td>
+                      <td className={td}>{nfmt(c.transactions)}</td>
+                      <td className={td}>{formatCurrency(c.purchaseRevenue)}</td>
+                      <td className={td}>{formatCurrency(c.average_ticket)}</td>
+                      <td className={td}>{formatCurrency(c.crm.purchaseRevenue)}</td>
+                      <td className={td}>{formatCurrency(c.nao_crm.purchaseRevenue)}</td>
+                      <td />
+                    </tr>
+                  )) : (
+                    <tr key={`${a.nome}-vazio`}><td colSpan={7} className="px-3 py-2 pl-8 text-slate-500">Nenhum pedido com esses cupons no período.</td></tr>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function DiretaDetalhadaView({ startDate, endDate, refreshKey, currentRole }) {
   const reportYear = startDate ? Number(startDate.split('-')[0]) : new Date().getFullYear()
   const reportMonth = startDate ? Number(startDate.split('-')[1]) : new Date().getMonth() + 1
-  const [abandonedCartCrmScope, setAbandonedCartCrmScope] = useState('all')
 
   const [compStart, setCompStart] = useState('')
   const [compEnd, setCompEnd] = useState('')
@@ -1033,29 +1313,19 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
   const [crmLtvLoading, setCrmLtvLoading] = useState(false)
   const [crmLtvError, setCrmLtvError] = useState('')
 
-  const [abandonedCartCoupons, setAbandonedCartCoupons] = useState(null)
-  const [abandonedCartCouponsLoading, setAbandonedCartCouponsLoading] = useState(false)
-  const [abandonedCartCouponsError, setAbandonedCartCouponsError] = useState('')
-
-  const [abandonedCartNonCrmSummary, setAbandonedCartNonCrmSummary] = useState(null)
-  const [abandonedCartNonCrmSummaryLoading, setAbandonedCartNonCrmSummaryLoading] = useState(false)
-  const [abandonedCartNonCrmSummaryError, setAbandonedCartNonCrmSummaryError] = useState('')
+  const [acoesCupom, setAcoesCupom] = useState(null)
+  const [acoesCupomLoading, setAcoesCupomLoading] = useState(false)
+  const [acoesCupomError, setAcoesCupomError] = useState('')
 
   const [crmFunnel, setCrmFunnel] = useState(null)
   const [crmFunnelLoading, setCrmFunnelLoading] = useState(false)
   const [crmFunnelError, setCrmFunnelError] = useState('')
 
-  const abandonedCartScopeLabel = useMemo(() => {
-    if (abandonedCartCrmScope === 'only_crm') return 'somente CRM'
-    if (abandonedCartCrmScope === 'non_crm') return 'nao CRM'
-    return 'todos os canais'
-  }, [abandonedCartCrmScope])
-
   const crmResultsSummary = useMemo(() => {
     const purchaseRevenue = Number(ga4Report?.current_year?.purchaseRevenue || 0)
-    const nonCrmRevenue = Number(abandonedCartNonCrmSummary?.purchaseRevenue || 0)
+    const nonCrmRevenue = Number(acoesCupom?.receita_somada || 0)
     return { purchaseRevenue, nonCrmRevenue, totalRevenue: purchaseRevenue + nonCrmRevenue }
-  }, [abandonedCartNonCrmSummary?.purchaseRevenue, ga4Report?.current_year?.purchaseRevenue])
+  }, [acoesCupom?.receita_somada, ga4Report?.current_year?.purchaseRevenue])
 
   const loadGa4MonthlyReport = useCallback(async () => {
     setGa4Loading(true)
@@ -1123,49 +1393,25 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
     }
   }, [endDate, reportMonth, reportYear, startDate])
 
-  const loadAbandonedCartCoupons = useCallback(async () => {
-    setAbandonedCartCouponsLoading(true)
-    setAbandonedCartCouponsError('')
+  const loadAcoesCupom = useCallback(async () => {
+    setAcoesCupomLoading(true)
+    setAcoesCupomError('')
     const period = (startDate && endDate) ? { start: startDate, end: endDate } : getMonthDateRange(reportYear, reportMonth)
     try {
-      const params = new URLSearchParams({ start: period.start, end: period.end, crm_scope: abandonedCartCrmScope })
-      const response = await fetch(`/api/ga4/abandoned-cart-coupons?${params.toString()}`)
+      const response = await fetch(`/api/ga4/acoes-cupom?${new URLSearchParams(period).toString()}`)
       let payload = null
       try { payload = await response.json() } catch (_) { payload = null }
       if (!response.ok) {
-        const detail = payload?.detail || 'Nao foi possivel carregar pedidos com cupons de carrinho abandonado.'
-        if (isGa4NoDataError(detail)) { setAbandonedCartCoupons(null); setAbandonedCartCouponsError(''); return }
+        const detail = payload?.detail || 'Nao foi possivel carregar as acoes com cupom.'
+        if (isGa4NoDataError(detail)) { setAcoesCupom(null); setAcoesCupomError(''); return }
         throw new Error(detail)
       }
-      setAbandonedCartCoupons(payload)
+      setAcoesCupom(payload)
     } catch (err) {
-      setAbandonedCartCoupons(null)
-      setAbandonedCartCouponsError(err instanceof Error ? err.message : 'Falha ao carregar pedidos com cupons de carrinho abandonado.')
+      setAcoesCupom(null)
+      setAcoesCupomError(err instanceof Error ? err.message : 'Falha ao carregar as acoes com cupom.')
     } finally {
-      setAbandonedCartCouponsLoading(false)
-    }
-  }, [abandonedCartCrmScope, endDate, reportMonth, reportYear, startDate])
-
-  const loadAbandonedCartNonCrmSummary = useCallback(async () => {
-    setAbandonedCartNonCrmSummaryLoading(true)
-    setAbandonedCartNonCrmSummaryError('')
-    const period = (startDate && endDate) ? { start: startDate, end: endDate } : getMonthDateRange(reportYear, reportMonth)
-    try {
-      const params = new URLSearchParams({ start: period.start, end: period.end, crm_scope: 'non_crm' })
-      const response = await fetch(`/api/ga4/abandoned-cart-coupons?${params.toString()}`)
-      let payload = null
-      try { payload = await response.json() } catch (_) { payload = null }
-      if (!response.ok) {
-        const detail = payload?.detail || 'Nao foi possivel carregar o resumo de carrinho abandonado nao CRM.'
-        if (isGa4NoDataError(detail)) { setAbandonedCartNonCrmSummary(null); setAbandonedCartNonCrmSummaryError(''); return }
-        throw new Error(detail)
-      }
-      setAbandonedCartNonCrmSummary(payload)
-    } catch (err) {
-      setAbandonedCartNonCrmSummary(null)
-      setAbandonedCartNonCrmSummaryError(err instanceof Error ? err.message : 'Falha ao carregar o resumo de carrinho abandonado nao CRM.')
-    } finally {
-      setAbandonedCartNonCrmSummaryLoading(false)
+      setAcoesCupomLoading(false)
     }
   }, [endDate, reportMonth, reportYear, startDate])
 
@@ -1198,14 +1444,14 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
     try {
       const [ga4Res, nonCrmRes] = await Promise.all([
         fetch(`/api/ga4/crm/range?start=${start}&end=${end}`),
-        fetch(`/api/ga4/abandoned-cart-coupons?${new URLSearchParams({ start, end, crm_scope: 'non_crm' }).toString()}`),
+        fetch(`/api/ga4/acoes-cupom?${new URLSearchParams({ start, end }).toString()}`),
       ])
       let ga4Payload = null
       let nonCrmPayload = null
       try { ga4Payload = await ga4Res.json() } catch (_) { ga4Payload = null }
       try { nonCrmPayload = await nonCrmRes.json() } catch (_) { nonCrmPayload = null }
       const purchaseRevenue = ga4Res.ok ? Number(ga4Payload?.purchaseRevenue || 0) : 0
-      const nonCrmRevenue = nonCrmRes.ok ? Number(nonCrmPayload?.purchaseRevenue || 0) : 0
+      const nonCrmRevenue = nonCrmRes.ok ? Number(nonCrmPayload?.receita_somada || 0) : 0
       setCompData({ purchaseRevenue, nonCrmRevenue, totalRevenue: purchaseRevenue + nonCrmRevenue })
     } catch (err) {
       setCompError(err instanceof Error ? err.message : 'Falha ao carregar comparativo.')
@@ -1227,16 +1473,14 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
       loadGa4MonthlyReport(),
       loadCrmAssists(),
       loadCrmLtv(),
-      loadAbandonedCartCoupons(),
-      loadAbandonedCartNonCrmSummary(),
+      loadAcoesCupom(),
       loadCrmFunnel(),
     ])
   }, [
     loadGa4MonthlyReport,
     loadCrmAssists,
     loadCrmLtv,
-    loadAbandonedCartCoupons,
-    loadAbandonedCartNonCrmSummary,
+    loadAcoesCupom,
     loadCrmFunnel,
   ])
 
@@ -1277,24 +1521,23 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
         </div>
 
         {/* Erros */}
-        {abandonedCartNonCrmSummaryError && (
-          <p className="mt-3 text-sm text-rose-700">{abandonedCartNonCrmSummaryError}</p>
+        {acoesCupomError && (
+          <p className="mt-3 text-sm text-rose-700">{acoesCupomError}</p>
         )}
 
         {/* Valor principal */}
-        {ga4Loading || abandonedCartNonCrmSummaryLoading ? (
+        {ga4Loading || acoesCupomLoading ? (
           <p className="mt-5 text-sm text-slate-500">Calculando receita...</p>
         ) : ga4Error ? null : (
           <>
             <p className="mt-5 text-4xl font-bold tracking-tight text-slate-900">
               {formatCurrency(crmResultsSummary.totalRevenue)}
             </p>
-            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
-              <span>Compras GA4: {formatCurrency(crmResultsSummary.purchaseRevenue)}</span>
-              <span>Carrinho nao-CRM: {formatCurrency(crmResultsSummary.nonCrmRevenue)}</span>
-            </div>
+            <OrigemReceitaGa4 summary={crmResultsSummary} acoes={acoesCupom} />
           </>
         )}
+
+        <RegrasGa4 isAdmin={currentRole === 'admin'} onSalvo={loadAllResults} />
 
         <hr className="my-5 border-slate-100" />
 
@@ -1343,7 +1586,7 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
                 <p className="mt-2 text-xl font-semibold text-slate-700">{formatCurrency(comp)}</p>
                 <div className="mt-1 text-xs text-slate-400">
                   <span>Compras GA4: {formatCurrency(compData.purchaseRevenue)}</span>
-                  <span className="ml-4">Carrinho não-CRM: {formatCurrency(compData.nonCrmRevenue)}</span>
+                  <span className="ml-4">Ações com cupom (fora do CRM): {formatCurrency(compData.nonCrmRevenue)}</span>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <span className={`text-lg font-bold ${isUp ? 'text-emerald-600' : 'text-rose-600'}`}>
@@ -1384,99 +1627,7 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey }) {
         )}
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
-        <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-slate-900">Pedidos com Cupom de Carrinho Abandonado</h2>
-            <p className="text-sm text-slate-600">
-              Pedidos do mes selecionado que usaram os cupons CARRINHO-100, CARRINHO-50, CARRINHO-30 ou CARRINHO-15,
-              filtrados em {abandonedCartScopeLabel}.
-            </p>
-          </div>
-          <label className="flex flex-col gap-1 text-sm text-slate-600">
-            Recorte
-            <select
-              value={abandonedCartCrmScope}
-              onChange={(e) => setAbandonedCartCrmScope(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-            >
-              <option value="all">Todos</option>
-              <option value="only_crm">Somente CRM</option>
-              <option value="non_crm">Nao CRM</option>
-            </select>
-          </label>
-        </div>
-        {abandonedCartCouponsError && (
-          <p className="mt-4 text-sm text-rose-700">{abandonedCartCouponsError}</p>
-        )}
-        {abandonedCartCouponsLoading ? (
-          <p className="mt-4 text-sm text-slate-600">Carregando pedidos com cupom...</p>
-        ) : abandonedCartCoupons ? (
-          <div className="mt-4 space-y-4">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <article className="rounded-xl border border-slate-200 p-4">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Quantidade de transacoes</h3>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">
-                  {new Intl.NumberFormat('pt-BR').format(Number(abandonedCartCoupons.transactions || 0))}
-                </p>
-              </article>
-              <article className="rounded-xl border border-slate-200 p-4">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Receita total</h3>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">
-                  {formatCurrency(abandonedCartCoupons.purchaseRevenue)}
-                </p>
-              </article>
-              <article className="rounded-xl border border-slate-200 p-4">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Ticket medio</h3>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">
-                  {formatCurrency(abandonedCartCoupons.average_ticket)}
-                </p>
-              </article>
-              <article className="rounded-xl border border-slate-200 p-4">
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Cupom lider</h3>
-                {abandonedCartCoupons.top_coupon ? (
-                  <>
-                    <p className="mt-2 text-xl font-semibold text-slate-900">
-                      {abandonedCartCoupons.top_coupon.coupon}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-600">
-                      {new Intl.NumberFormat('pt-BR').format(Number(abandonedCartCoupons.top_coupon.transactions || 0))}{' '}
-                      pedidos ({Number(abandonedCartCoupons.top_coupon.share_of_transactions || 0).toFixed(2)}%)
-                    </p>
-                  </>
-                ) : (
-                  <p className="mt-2 text-sm text-slate-600">Sem destaque no periodo.</p>
-                )}
-              </article>
-            </div>
-            <div className="rounded-xl border border-slate-200">
-              <div className="grid grid-cols-[minmax(0,1fr)_140px_160px] gap-3 border-b border-slate-200 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <span>Cupom</span>
-                <span>Pedidos</span>
-                <span>Receita</span>
-              </div>
-              {Array.isArray(abandonedCartCoupons.by_coupon) && abandonedCartCoupons.by_coupon.length > 0 ? (
-                abandonedCartCoupons.by_coupon.map((coupon) => (
-                  <div
-                    key={coupon.coupon}
-                    className="grid grid-cols-[minmax(0,1fr)_140px_160px] gap-3 border-b border-slate-100 px-4 py-3 text-sm last:border-b-0"
-                  >
-                    <span className="font-medium text-slate-900">{coupon.coupon}</span>
-                    <span className="text-slate-700">
-                      {new Intl.NumberFormat('pt-BR').format(Number(coupon.transactions || 0))}
-                    </span>
-                    <span className="text-slate-700">{formatCurrency(coupon.purchaseRevenue)}</span>
-                  </div>
-                ))
-              ) : (
-                <p className="px-4 py-4 text-sm text-slate-600">Nenhum pedido com esses cupons no periodo selecionado.</p>
-              )}
-            </div>
-          </div>
-        ) : (
-          <p className="mt-4 text-sm text-slate-600">Sem dados para o periodo.</p>
-        )}
-      </section>
+      <AcoesCupomSection data={acoesCupom} loading={acoesCupomLoading} error={acoesCupomError} />
 
       <section className="grid gap-4 md:grid-cols-2">
         <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
