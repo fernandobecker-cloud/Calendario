@@ -5,6 +5,7 @@ import interactionPlugin from '@fullcalendar/interaction'
 import BriefingsPanel from './components/BriefingsPanel'
 import PerfilClientePage from './components/PerfilClientePage'
 import CargaVendasPage from './components/CargaVendasPage'
+import { ImportarPlanejamento, ResultadoEmarsys } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
   email: '#0071E3',
@@ -254,6 +255,7 @@ export default function App({ mode = 'campanhas' }) {
   const [eventFormData, setEventFormData] = useState(null)
   const [eventFormLoading, setEventFormLoading] = useState(false)
   const [eventFormError, setEventFormError] = useState('')
+  const [importarAberto, setImportarAberto] = useState(false)
   const [utmForm, setUtmForm] = useState({
     baseUrl: '',
     source: 'email',
@@ -1202,7 +1204,7 @@ export default function App({ mode = 'campanhas' }) {
   }, [])
 
   const openCreateForm = useCallback(() => {
-    setEventFormData({ data: '', campanha: '', canal: '', direcionamento: '', status: '', produto: '', observacao: '' })
+    setEventFormData({ data: '', campanha: '', canal: '', direcionamento: '', status: '', produto: '', observacao: '', horario: '', publico: '', emarsys: '' })
     setEventFormMode('create')
     setEventFormError('')
     setEventFormOpen(true)
@@ -1218,6 +1220,9 @@ export default function App({ mode = 'campanhas' }) {
       status: p.status || '',
       produto: p.produto || '',
       observacao: p.observacao || '',
+      horario: p.horario || '',
+      publico: p.publico || '',
+      emarsys: p.emarsys || '',
       _row: p._row,
     })
     setEventFormMode('edit')
@@ -1248,7 +1253,7 @@ export default function App({ mode = 'campanhas' }) {
   }, [eventFormMode, loadEvents])
 
   const handleDeleteEvent = useCallback(async (row) => {
-    if (!window.confirm('Excluir esta campanha da planilha?')) return
+    if (!window.confirm('Excluir esta campanha do calendário?')) return
     try {
       const res = await fetch(`/api/events/${row}`, { method: 'DELETE' })
       if (!res.ok) { const p = await res.json(); throw new Error(p?.detail || 'Erro ao excluir.') }
@@ -1480,6 +1485,13 @@ export default function App({ mode = 'campanhas' }) {
               className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 transition hover:bg-blue-50"
             >
               + Nova Campanha
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportarAberto(true)}
+              className="rounded-xl bg-white/20 px-4 py-2 text-sm font-semibold transition hover:bg-white/30"
+            >
+              Importar planilha
             </button>
             <button
               type="button"
@@ -4239,7 +4251,14 @@ export default function App({ mode = 'campanhas' }) {
               <p>
                 <span className="font-semibold text-slate-900">Data:</span>{' '}
                 {selectedEvent.extendedProps?.data_original || formatDate(selectedEvent.startStr)}
+                {selectedEvent.extendedProps?.horario ? ` · ${selectedEvent.extendedProps.horario}` : ''}
               </p>
+              {selectedEvent.extendedProps?.titulo_original && (
+                <p>
+                  <span className="font-semibold text-slate-900">Campanha:</span>{' '}
+                  {selectedEvent.extendedProps.titulo_original}
+                </p>
+              )}
               <p>
                 <span className="font-semibold text-slate-900">Canal:</span>{' '}
                 {selectedEvent.extendedProps?.canal || 'Nao informado'}
@@ -4252,7 +4271,27 @@ export default function App({ mode = 'campanhas' }) {
                 <span className="font-semibold text-slate-900">Observacao:</span>{' '}
                 {selectedEvent.extendedProps?.observacao || 'Sem observacao'}
               </p>
+              {selectedEvent.extendedProps?.publico && (
+                <p>
+                  <span className="font-semibold text-slate-900">Publico:</span>{' '}
+                  {selectedEvent.extendedProps.publico}
+                </p>
+              )}
+              {selectedEvent.extendedProps?.status && (
+                <p>
+                  <span className="font-semibold text-slate-900">Status:</span>{' '}
+                  {selectedEvent.extendedProps.status}
+                </p>
+              )}
             </div>
+
+            {selectedEvent.extendedProps?.emarsys ? (
+              <ResultadoEmarsys campanha={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
+            ) : (
+              <p className="mt-4 text-xs text-slate-400">
+                Para ver os resultados aqui, clique em Editar e preencha "Campanha Emarsys" (nome ou ID).
+              </p>
+            )}
 
             {selectedEvent.extendedProps?._row && (
               <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
@@ -4274,6 +4313,10 @@ export default function App({ mode = 'campanhas' }) {
             )}
           </div>
         </div>
+      )}
+
+      {importarAberto && (
+        <ImportarPlanejamento onFechar={() => setImportarAberto(false)} onImportado={loadEvents} />
       )}
 
       {eventFormOpen && (
@@ -4322,6 +4365,10 @@ export default function App({ mode = 'campanhas' }) {
                     <option value="Email">Email</option>
                     <option value="SMS">SMS</option>
                     <option value="WhatsApp">WhatsApp</option>
+                    <option value="RCS">RCS</option>
+                    {eventFormData.canal && !['Email', 'SMS', 'WhatsApp', 'RCS'].includes(eventFormData.canal) && (
+                      <option value={eventFormData.canal}>{eventFormData.canal}</option>
+                    )}
                   </select>
                 </label>
               </div>
@@ -4350,6 +4397,9 @@ export default function App({ mode = 'campanhas' }) {
                     <option>Televendas</option>
                     <option>E-comm+Loja</option>
                     <option>E-comm+Televendas</option>
+                    {eventFormData.direcionamento && !['E-comm', 'Loja', 'Televendas', 'E-comm+Loja', 'E-comm+Televendas'].includes(eventFormData.direcionamento) && (
+                      <option>{eventFormData.direcionamento}</option>
+                    )}
                   </select>
                 </label>
                 <label className="flex flex-col gap-1 text-sm">
@@ -4365,6 +4415,9 @@ export default function App({ mode = 'campanhas' }) {
                     <option>Programada</option>
                     <option>Finalizada</option>
                     <option>Cancelada</option>
+                    {eventFormData.status && !['Planejada', 'Briefing Enviado', 'Programada', 'Finalizada', 'Cancelada'].includes(eventFormData.status) && (
+                      <option>{eventFormData.status}</option>
+                    )}
                   </select>
                 </label>
               </div>
@@ -4377,6 +4430,38 @@ export default function App({ mode = 'campanhas' }) {
                   onChange={(e) => setEventFormData(d => ({ ...d, produto: e.target.value }))}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
                 />
+              </label>
+
+              <div className="grid gap-4 sm:grid-cols-[120px_minmax(0,1fr)]">
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium text-slate-700">Horario</span>
+                  <input
+                    type="text" placeholder="08:00"
+                    value={eventFormData.horario || ''}
+                    onChange={(e) => setEventFormData(d => ({ ...d, horario: e.target.value }))}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium text-slate-700">Publico</span>
+                  <input
+                    type="text"
+                    value={eventFormData.publico || ''}
+                    onChange={(e) => setEventFormData(d => ({ ...d, publico: e.target.value }))}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                  />
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="font-medium text-slate-700">Campanha Emarsys (nome ou ID)</span>
+                <input
+                  type="text" placeholder="Ex.: 2026_12_08_natal_site ou 12345678"
+                  value={eventFormData.emarsys || ''}
+                  onChange={(e) => setEventFormData(d => ({ ...d, emarsys: e.target.value }))}
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                />
+                <span className="text-xs text-slate-400">Puxa envios, aberturas e receita da Emarsys no card (e-mail e SMS). Pelo nome, busca "contém".</span>
               </label>
 
               <label className="flex flex-col gap-1 text-sm">

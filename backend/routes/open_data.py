@@ -5345,7 +5345,7 @@ email_camp AS (
   FROM `{project_id}.{dataset}.{email_campaigns_table}`
   WHERE partitiontime >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback} DAY)
     AND id IS NOT NULL
-    AND LOWER(name) LIKE LOWER('%{safe_nome}%')
+    AND (LOWER(name) LIKE LOWER('%{safe_nome}%') OR CAST(id AS STRING) = '{safe_nome}')
   GROUP BY 1, 2
 ),
 sms_camp AS (
@@ -5356,7 +5356,7 @@ sms_camp AS (
   FROM `{project_id}.{dataset}.{sms_campaigns_table}`
   WHERE partitiontime >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback} DAY)
     AND campaign_id IS NOT NULL
-    AND LOWER(name) LIKE LOWER('%{safe_nome}%')
+    AND (LOWER(name) LIKE LOWER('%{safe_nome}%') OR CAST(campaign_id AS STRING) = '{safe_nome}')
   GROUP BY 1, 2
 ),
 all_camp AS (

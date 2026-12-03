@@ -13,21 +13,13 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-import pandas as pd
-from dateutil import parser
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.event_sources import (
-    append_calendar_row,
-    delete_calendar_row,
-    get_sheet_headers,
-    load_google_sheet,
-    update_calendar_row,
-)
+from backend.services import calendario
 from backend.ga4_client import (
     get_crm_assisted_conversions,
     get_abandoned_cart_coupon_orders,
@@ -475,20 +467,6 @@ def normalize_text(text: str | None) -> str:
     return ascii_only.strip().lower()
 
 
-def find_column(headers: list[str] | None, aliases: list[str]) -> str | None:
-    """Encontra a primeira coluna compativel com algum alias."""
-    if not headers:
-        return None
-
-    normalized_headers = {normalize_text(header): header for header in headers if header}
-    for alias in aliases:
-        alias_norm = normalize_text(alias)
-        for normalized_header, original_header in normalized_headers.items():
-            if alias_norm in normalized_header:
-                return original_header
-    return None
-
-
 def get_channel_color(channel: str) -> str:
     channel_norm = normalize_text(channel)
     if "email" in channel_norm:
@@ -500,83 +478,32 @@ def get_channel_color(channel: str) -> str:
     return "#8E8E93"
 
 
-def fetch_and_parse_csv_from_dataframe(dataframe: pd.DataFrame) -> list[dict[str, Any]]:
-    """Converte um DataFrame de campanhas para eventos FullCalendar."""
-    headers = dataframe.columns.tolist()
-
-    col_data = find_column(headers, ["data"])
-    col_campanha = find_column(headers, ["campanha", "assunto", "titulo", "title"])
-    col_canal = find_column(headers, ["canal", "channel"])
-    col_direcionamento = find_column(headers, ["direcionamento", "direcion", "target", "segmento"])
-    col_status = find_column(headers, ["status", "situacao", "situação"])
-    col_produto = find_column(headers, ["produto", "product"])
-    col_observacao = find_column(headers, ["observacao", "obs", "observation"])
-
-    missing_required: list[str] = []
-    if not col_data:
-        missing_required.append("DATA")
-
-    if missing_required:
-        missing_text = ", ".join(missing_required)
-        raise HTTPException(
-            status_code=500,
-            detail=f"Colunas obrigatorias ausentes no CSV: {missing_text}",
-        )
-
-    events: list[dict[str, Any]] = []
-
-    for idx, row in enumerate(dataframe.to_dict(orient="records")):
-        sheet_row = idx + 2  # row 1 = headers; data starts at row 2
-        date_str = (row.get(col_data) or "").strip()
-        campaign = (row.get(col_campanha) or "").strip()
-        channel = (row.get(col_canal) or "").strip() if col_canal else ""
-        direcionamento = (row.get(col_direcionamento) or "").strip() if col_direcionamento else ""
-        status = (row.get(col_status) or "").strip() if col_status else ""
-
-        if not date_str:
-            continue
-
-        try:
-            parsed_date = parser.parse(date_str, dayfirst=True)
-        except Exception:
-            continue
-
-        product = (row.get(col_produto) or "").strip() if col_produto else ""
-        observation = (row.get(col_observacao) or "").strip() if col_observacao else ""
-        color = get_channel_color(channel)
-        title_parts = [part for part in [channel, direcionamento] if part]
-        display_title = " - ".join(title_parts) if title_parts else (campaign or "Campanha sem titulo")
-
-        events.append(
-            {
-                "id": f"{parsed_date.strftime('%Y-%m-%d')}_{display_title}",
-                "title": display_title,
-                "start": parsed_date.strftime("%Y-%m-%d"),
-                "allDay": True,
-                "backgroundColor": color,
-                "borderColor": color,
-                "extendedProps": {
-                    "canal": channel,
-                    "direcionamento": direcionamento,
-                    "status": status,
-                    "titulo_original": campaign,
-                    "produto": product,
-                    "observacao": observation,
-                    "data_original": date_str,
-                    "_row": sheet_row,
-                },
-            }
-        )
-
-    return events
-
-
-def fetch_and_parse_csv() -> list[dict[str, Any]]:
-    """Le a planilha do Google Sheets e converte para eventos FullCalendar."""
-    dataframe = load_google_sheet()
-    if dataframe.empty:
-        return []
-    return fetch_and_parse_csv_from_dataframe(dataframe)
+def evento_fullcalendar(ev: dict[str, Any]) -> dict[str, Any]:
+    """Converte um evento do calendario (BigQuery) para o formato do FullCalendar."""
+    canal, direcionamento = ev["canal"], ev["direcionamento"]
+    color = get_channel_color(canal)
+    title_parts = [part for part in [canal, direcionamento] if part]
+    return {
+        "id": ev["id"],
+        "title": " - ".join(title_parts) if title_parts else (ev["campanha"] or "Campanha sem titulo"),
+        "start": ev["data"],
+        "allDay": True,
+        "backgroundColor": color,
+        "borderColor": color,
+        "extendedProps": {
+            "canal": canal,
+            "direcionamento": direcionamento,
+            "status": ev["status"],
+            "titulo_original": ev["campanha"],
+            "produto": ev["produto"],
+            "observacao": ev["observacao"],
+            "horario": ev["horario"],
+            "publico": ev["publico"],
+            "emarsys": ev["emarsys"],
+            "data_original": "/".join(reversed(ev["data"].split("-"))),
+            "_row": ev["id"],
+        },
+    }
 
 
 def _serve_index_html(index_file: Path) -> FileResponse:
@@ -775,76 +702,101 @@ def delete_user(username: str, current_admin: AuthUser = Depends(get_admin_user)
 
 
 class EventWrite(BaseModel):
-    data: str = Field(..., description="Data no formato YYYY-MM-DD")
+    data: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$", description="Data no formato YYYY-MM-DD")
     campanha: str = Field(default="")
     canal: str = Field(default="")
     direcionamento: str = Field(default="")
     status: str = Field(default="")
     produto: str = Field(default="")
     observacao: str = Field(default="")
+    horario: str = Field(default="")
+    publico: str = Field(default="")
+    emarsys: str = Field(default="", description="Nome ou ID da campanha na Emarsys")
 
 
-def _iso_to_br_date(iso: str) -> str:
-    """Converte YYYY-MM-DD para DD/MM/YYYY (formato da planilha)."""
-    try:
-        from datetime import datetime as _dt
-        return _dt.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")
-    except ValueError:
-        return iso
-
-
-def _build_sheet_row(headers: list[str], ev: EventWrite) -> list[str]:
-    """Monta a lista de valores na ordem dos cabeçalhos da planilha."""
-    field_map: dict[str, str] = {
-        find_column(headers, ["data"]) or "": _iso_to_br_date(ev.data),
-        find_column(headers, ["campanha", "assunto", "titulo", "title"]) or "": ev.campanha,
-        find_column(headers, ["canal", "channel"]) or "": ev.canal,
-        find_column(headers, ["direcionamento", "direcion", "target", "segmento"]) or "": ev.direcionamento,
-        find_column(headers, ["status", "situacao", "situação"]) or "": ev.status,
-        find_column(headers, ["produto", "product"]) or "": ev.produto,
-        find_column(headers, ["observacao", "obs", "observation"]) or "": ev.observacao,
-    }
-    return [field_map.get(h, "") for h in headers]
+def _calendario_erro(exc: Exception) -> HTTPException:
+    if isinstance(exc, calendario.EventoNaoEncontrado):
+        return HTTPException(status_code=404, detail=str(exc))
+    return HTTPException(status_code=502, detail=f"Falha no calendario (BigQuery): {str(exc)[:300]}")
 
 
 @app.get("/api/events")
 def get_events() -> dict[str, Any]:
-    dataframe = load_google_sheet()
-    if dataframe.empty:
-        return {"events": [], "total": 0, "source": "google_sheets"}
-
-    events = fetch_and_parse_csv_from_dataframe(dataframe)
-    return {"events": events, "total": len(events), "source": "google_sheets"}
+    try:
+        events = [evento_fullcalendar(e) for e in calendario.listar()]
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    return {"events": events, "total": len(events), "source": "bigquery"}
 
 
 @app.post("/api/events")
-def create_event(ev: EventWrite) -> dict[str, Any]:
-    headers = get_sheet_headers()
-    if not headers:
-        raise HTTPException(status_code=500, detail="Nao foi possivel ler os cabecalhos da planilha")
-    row_data = _build_sheet_row(headers, ev)
-    new_row = append_calendar_row(row_data)
-    return {"ok": True, "row": new_row}
+def create_event(ev: EventWrite, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+    try:
+        (novo_id,) = calendario.incluir([ev.model_dump()], user.username)
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    return {"ok": True, "row": novo_id}
 
 
-@app.put("/api/events/{row}")
-def update_event(row: int, ev: EventWrite) -> dict[str, Any]:
-    if row < 2:
-        raise HTTPException(status_code=400, detail="Indice de linha invalido")
-    headers = get_sheet_headers()
-    if not headers:
-        raise HTTPException(status_code=500, detail="Nao foi possivel ler os cabecalhos da planilha")
-    row_data = _build_sheet_row(headers, ev)
-    update_calendar_row(row, row_data)
-    return {"ok": True, "row": row}
+@app.put("/api/events/{event_id}")
+def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+    try:
+        calendario.atualizar(event_id, ev.model_dump(), user.username)
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    return {"ok": True, "row": event_id}
 
 
-@app.delete("/api/events/{row}")
-def delete_event(row: int) -> dict[str, Any]:
-    if row < 2:
-        raise HTTPException(status_code=400, detail="Indice de linha invalido")
-    delete_calendar_row(row)
-    return {"ok": True, "row": row}
+@app.post("/api/events/importar/previa")
+async def importar_eventos_previa(
+    request: Request,
+    arquivo: str = Query("planejamento.csv", max_length=200),
+    ano: int | None = Query(default=None, ge=2020, le=2100),
+) -> dict[str, Any]:
+    """Le a planilha de planejamento e devolve os eventos, marcando os que ja estao no calendario."""
+    from starlette.concurrency import run_in_threadpool
+
+    from backend.services import importar_calendario as imp
+
+    conteudo = await request.body()
+    if len(conteudo) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Arquivo maior que 10 MB")
+    try:
+        lido = imp.ler_planejamento(conteudo, arquivo, ano)
+    except imp.PlanilhaInvalida as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        atuais = await run_in_threadpool(calendario.listar)
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    existentes = {imp.chave_evento(e["data"], e["canal"], e["campanha"]) for e in atuais}
+    for e in lido["eventos"]:
+        e["ja_existe"] = imp.chave_evento(e["data"], e["canal"], e["campanha"]) in existentes
+    return {"arquivo": arquivo, **lido}
+
+
+class EventImport(BaseModel):
+    eventos: list[EventWrite] = Field(..., max_length=1000)
+
+
+@app.post("/api/events/importar")
+def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+    if not dados.eventos:
+        raise HTTPException(status_code=400, detail="Nenhum evento para importar")
+    try:
+        ids = calendario.incluir([ev.model_dump() for ev in dados.eventos], user.username, origem="importacao")
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    return {"ok": True, "gravados": len(ids)}
+
+
+@app.delete("/api/events/{event_id}")
+def delete_event(event_id: str) -> dict[str, Any]:
+    try:
+        calendario.excluir(event_id)
+    except Exception as exc:
+        raise _calendario_erro(exc) from exc
+    return {"ok": True, "row": event_id}
 
 
 @app.get("/api/ga4/test")
