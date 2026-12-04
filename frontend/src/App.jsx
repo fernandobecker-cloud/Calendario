@@ -5,6 +5,7 @@ import interactionPlugin from '@fullcalendar/interaction'
 import BriefingsPanel from './components/BriefingsPanel'
 import PerfilClientePage from './components/PerfilClientePage'
 import CargaVendasPage from './components/CargaVendasPage'
+import CuponsVoucherPage from './components/CuponsVoucherPage'
 import { ImportarPlanejamento, ResultadoEmarsys } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
@@ -65,6 +66,7 @@ const ADM_MENU_ITEMS = [
   { key: 'apple-lover', label: 'Apple Lover' },
   { key: 'permissoes', label: 'Permissoes de Acesso' },
   { key: 'cupom', label: 'Consulta por Cupom' },
+  { key: 'cupons-voucher', label: 'Cupons (vouchers)' },
   { key: 'acessorios', label: 'Acessórios' },
   { key: 'sms-clientes', label: 'Base SMS' },
   { key: 'mpp-analise', label: 'Análise MPP' },
@@ -4223,6 +4225,7 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'apple-lover' && renderAppleLoverView()}
           {activeView === 'acessorios' && renderAcessoriosView()}
           {activeView === 'cupom' && renderCupomView()}
+          {activeView === 'cupons-voucher' && <CuponsVoucherPage />}
           {activeView === 'sms-clientes' && renderSmsClientesView()}
           {activeView === 'mpp-analise' && renderMppAnaliseView()}
           {activeView === 'session-duration' && renderSessionDurationView()}

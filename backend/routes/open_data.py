@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from google.cloud import bigquery
 
 from backend.event_sources import run_bigquery_records
+from backend.services import cupons_voucher
 from backend.services.emarsys_client import EmarsysClient, EmarsysError
 from backend.vendas_npi_skus import VENDAS_NPI_SKUS, modelo_do_sku
 
@@ -2330,6 +2331,20 @@ LIMIT 1
 """.strip()
 
 
+def _build_cpf_todos_contatos_sql() -> str:
+    """Todos os contact_ids do CPF (ha CPF com mais de um cadastro na Emarsys)."""
+    project_id = _quote_identifier(EMARSYS_OPEN_DATA_PROJECT_ID)
+    dataset = _quote_identifier(EMARSYS_OPEN_DATA_DATASET)
+    contacts_table = _quote_identifier(EMARSYS_OPEN_DATA_SI_CONTACTS_TABLE)
+    case_sql = _cpf_match_case_sql("c.external_id")
+    return f"""
+SELECT DISTINCT CAST(c.contact_id AS STRING) AS contact_id
+FROM `{project_id}.{dataset}.{contacts_table}` c
+WHERE c.external_id IS NOT NULL AND {case_sql} = @cpf
+LIMIT 20
+""".strip()
+
+
 def _build_ultimos_disparos_email_sql() -> str:
     project_id = _quote_identifier(EMARSYS_OPEN_DATA_PROJECT_ID)
     dataset = _quote_identifier(EMARSYS_OPEN_DATA_DATASET)
@@ -2629,8 +2644,24 @@ def ultimos_disparos_todos_canais(
 
         cupom, optin_email, email_cadastrado = campo_vazio(), campo_vazio(), campo_vazio()
         items: list[dict[str, Any]] = []
+        cupons_voucher_info: dict[str, Any] = {"itens": [], "atualizado_em": None, "sincronizado": False, "erro": None}
 
         if contact_id:
+            # Cupons do voucher omnicanal (copiados da Emarsys para o BigQuery
+            # pelo portal), de todos os cadastros do CPF. Best-effort.
+            try:
+                todos = run_bigquery_records(
+                    _build_cpf_todos_contatos_sql(),
+                    EMARSYS_OPEN_DATA_PROJECT_ID,
+                    location=EMARSYS_OPEN_DATA_LOCATION or None,
+                    timeout=20,
+                    params=cpf_param,
+                )
+                ids = sorted({str(r.get("contact_id")) for r in todos if r.get("contact_id")} | {contact_id})
+                cupons_voucher_info = {**cupons_voucher.cupons_dos_contatos(ids), "erro": None}
+            except Exception as exc:
+                cupons_voucher_info["erro"] = str(exc)[:300]
+
             records = run_bigquery_records(
                 _build_ultimos_disparos_todos_canais_sql(),
                 EMARSYS_OPEN_DATA_PROJECT_ID,
@@ -2666,6 +2697,7 @@ def ultimos_disparos_todos_canais(
             "cpf": cpf_normalizado,
             "contato_encontrado": bool(contact_id),
             "cupom_primeira_compra": cupom,
+            "cupons_voucher": cupons_voucher_info,
             "optin_email": optin_email,
             "email_cadastrado": email_cadastrado,
             "items": items,

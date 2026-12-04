@@ -40,6 +40,7 @@ from backend.routes.open_data import router as open_data_router
 from backend.routes.emarsys_segments import router as emarsys_segments_router
 from backend.routes.npi_resultados import router as npi_resultados_router
 from backend.routes.carga_vendas import router as carga_vendas_router
+from backend.routes.cupons_voucher import router as cupons_voucher_router
 from backend.routes.relatorio_apple import router as relatorio_apple_router
 from backend.routes.agente_catalogo import router as agente_catalogo_router
 from backend.routes.filas_publico import router as filas_publico_router
@@ -75,6 +76,7 @@ app.include_router(open_data_router)
 app.include_router(emarsys_segments_router)
 app.include_router(npi_resultados_router)
 app.include_router(carga_vendas_router)
+app.include_router(cupons_voucher_router)
 app.include_router(relatorio_apple_router)
 app.include_router(agente_catalogo_router)
 app.include_router(filas_publico_router)
@@ -85,6 +87,13 @@ def _iniciar_alertas_das_filas() -> None:
     # Alertas de fila alta no Teams (ficam parados enquanto estiverem desligados na aba Filas).
     from backend.services import filas_alertas
     filas_alertas.iniciar()
+
+
+@app.on_event("startup")
+def _iniciar_sincronizacao_de_cupons() -> None:
+    # Copia os cupons do voucher omnicanal da Emarsys para o BigQuery (consulta do SAC).
+    from backend.services import cupons_voucher
+    cupons_voucher.iniciar()
 
 
 def is_single_auth_mode() -> bool:

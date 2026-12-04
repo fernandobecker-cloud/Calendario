@@ -28,66 +28,102 @@ function falaDeCupom(item) {
   return `${item.campanha || ''} ${item.assunto || ''}`.toLowerCase().includes('cupom')
 }
 
-function CartaoCupom({ resultado }) {
+function BotaoCopiar({ texto }) {
   const [copiado, setCopiado] = useState(false)
-  const cupom = resultado.cupom_primeira_compra
-  const mensagemCupom = (resultado.items || []).find(falaDeCupom)
-
   const copiar = async () => {
     try {
-      await navigator.clipboard.writeText(cupom.valor)
+      await navigator.clipboard.writeText(texto)
       setCopiado(true)
       setTimeout(() => setCopiado(false), 2000)
     } catch {
       setCopiado(false)
     }
   }
+  return (
+    <button
+      type="button"
+      onClick={copiar}
+      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+    >
+      {copiado ? 'Copiado!' : 'Copiar cupom'}
+    </button>
+  )
+}
 
-  let corpo
-  if (cupom?.erro) {
-    corpo = (
-      <p className="text-sm text-slate-500">
-        Não foi possível consultar o cupom agora ({cupom.erro}). Tente buscar de novo.
-      </p>
-    )
-  } else if (cupom?.valor) {
-    corpo = (
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 font-mono text-lg font-semibold text-emerald-800">
-          {cupom.valor}
-        </span>
-        <button
-          type="button"
-          onClick={copiar}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-        >
-          {copiado ? 'Copiado!' : 'Copiar cupom'}
-        </button>
-        <p className="w-full text-xs text-slate-500">
-          Se o cliente não recebeu a mensagem, você pode passar o cupom direto para ele.
-        </p>
-      </div>
-    )
-  } else {
-    corpo = (
-      <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-        Cliente sem cupom de primeira compra. Ele ainda não fez o cadastro de primeira compra, ou o cupom não foi gerado.
-        Oriente o cliente a concluir o cadastro e, se ele disser que já fez, avise o CRM.
-      </p>
-    )
-  }
+function CodigoCupom({ codigo, detalhe }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 font-mono text-lg font-semibold text-emerald-800">
+        {codigo}
+      </span>
+      <BotaoCopiar texto={codigo} />
+      {detalhe && <span className="text-xs text-slate-500">{detalhe}</span>}
+    </div>
+  )
+}
+
+// Cupons vêm de duas fontes: os conjuntos do voucher omnicanal (copiados da
+// Emarsys para o BigQuery a cada 30 min) e o campo 17804 do contato (modelo
+// antigo, até nov/2026).
+function CartaoCupom({ resultado }) {
+  const cupomCampo = resultado.cupom_primeira_compra
+  const voucher = resultado.cupons_voucher || {}
+  const vouchers = voucher.itens || []
+  const contatos = new Set(vouchers.map((v) => v.contact_id))
+  const mensagemCupom = (resultado.items || []).find(falaDeCupom)
+  const temCupom = vouchers.length > 0 || Boolean(cupomCampo?.valor)
+  const atualizado = voucher.atualizado_em ? formatarData(voucher.atualizado_em) : null
 
   return (
     <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
-      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">Cupom de primeira compra</h2>
-      {corpo}
-      {cupom?.valor && (
+      <h2 className="mb-4 text-sm font-semibold uppercase tracking-wide text-slate-500">Cupons do cliente</h2>
+
+      {vouchers.length > 0 && (
+        <div className="space-y-4">
+          {vouchers.map((v) => (
+            <div key={`${v.conjunto}-${v.codigo}`}>
+              <p className="mb-1 text-xs font-semibold text-slate-500">{v.conjunto}</p>
+              <CodigoCupom codigo={v.codigo} detalhe={v.atribuido_em ? `atribuído em ${formatarData(v.atribuido_em)}` : null} />
+            </div>
+          ))}
+          {contatos.size > 1 && (
+            <p className="text-xs text-amber-700">Esse CPF tem {contatos.size} cadastros na Emarsys com cupom.</p>
+          )}
+        </div>
+      )}
+
+      {cupomCampo?.valor && !vouchers.some((v) => v.codigo === cupomCampo.valor) && (
+        <div className={vouchers.length ? 'mt-4' : ''}>
+          <p className="mb-1 text-xs font-semibold text-slate-500">Cupom de primeira compra (cadastro antigo)</p>
+          <CodigoCupom codigo={cupomCampo.valor} />
+        </div>
+      )}
+
+      {temCupom && (
+        <p className="mt-3 text-xs text-slate-500">Se o cliente não recebeu a mensagem, você pode passar o cupom direto para ele.</p>
+      )}
+
+      {!temCupom && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Nenhum cupom encontrado para esse cliente. Ele ainda não fez o cadastro de primeira compra, ou o cupom foi
+          gerado depois da última atualização{atualizado ? ` (${atualizado})` : ''}. Oriente o cliente a concluir o
+          cadastro e, se ele disser que já fez, tente de novo em 30 minutos ou avise o CRM.
+        </p>
+      )}
+
+      {temCupom && (
         <p className="mt-4 text-sm text-slate-600">
           {mensagemCupom
             ? `Mensagem do cupom: enviada por ${ROTULO_CANAL[mensagemCupom.canal] || mensagemCupom.canal} em ${formatarData(mensagemCupom.data_envio)} — ${statusDoDisparo(mensagemCupom).texto.toLowerCase()}.`
             : 'Nenhuma mensagem com "cupom" no nome aparece entre os últimos 10 disparos para esse cliente.'}
         </p>
       )}
+
+      <p className="mt-4 text-xs text-slate-400">
+        {atualizado ? `Cupons atualizados até ${atualizado}.` : 'Cupons dos conjuntos ainda não sincronizados.'}
+        {voucher.erro && ' Não foi possível consultar os cupons dos conjuntos agora.'}
+        {cupomCampo?.erro && ' Não foi possível consultar o campo de cupom do cadastro agora.'}
+      </p>
     </section>
   )
 }
