@@ -63,7 +63,6 @@ const ADM_MENU_ITEMS = [
   { key: 'carga-vendas', label: 'Carga de Vendas' },
   { key: 'automation-results', label: 'Resultados de Automacoes' },
   { key: 'open-data-explorer', label: 'Explorador de Tabelas' },
-  { key: 'comparativo-crm', label: 'Comparativo CRM' },
   { key: 'campanha-detalhe', label: 'Apuracao de Campanhas' },
   { key: 'perfil-cliente', label: 'Perfil do Cliente' },
   { key: 'apple-lover', label: 'Apple Lover' },
@@ -72,8 +71,6 @@ const ADM_MENU_ITEMS = [
   { key: 'cupons-voucher', label: 'Cupons (vouchers)' },
   { key: 'acessorios', label: 'Acessórios' },
   { key: 'sms-clientes', label: 'Base SMS' },
-  { key: 'mpp-analise', label: 'Análise MPP' },
-  { key: 'session-duration', label: 'Duração de Sessão' },
 ]
 
 const TAB_PERMISSION_OPTIONS = [
@@ -324,12 +321,6 @@ export default function App({ mode = 'campanhas' }) {
   const [permissoesSaving, setPermissoesSaving] = useState(false)
   const [permissoesError, setPermissoesError] = useState('')
   const [permissoesSuccess, setPermissoesSuccess] = useState('')
-  const [comparativoCRMData, setComparativoCRMData] = useState(null)
-  const [comparativoCRMLoading, setComparativoCRMLoading] = useState(false)
-  const [comparativoCRMError, setComparativoCRMError] = useState('')
-  const [comparativoCRMStart, setComparativoCRMStart] = useState(currentMonthRange.start)
-  const [comparativoCRMEnd, setComparativoCRMEnd] = useState(currentMonthRange.end)
-  const [comparativoCRMCanal, setComparativoCRMCanal] = useState('')
   const [smsApuracaoNome, setSmsApuracaoNome] = useState('')
   const [smsApuracaoData, setSmsApuracaoData] = useState(null)
   const [smsApuracaoLoading, setSmsApuracaoLoading] = useState(false)
@@ -384,20 +375,6 @@ export default function App({ mode = 'campanhas' }) {
   const [smsClientesLoading, setSmsClientesLoading] = useState(false)
   const [smsClientesError, setSmsClientesError] = useState('')
   const [smsStatusOptions, setSmsStatusOptions] = useState([])
-
-  const [sessionDurStart, setSessionDurStart] = useState(currentMonthRange.start)
-  const [sessionDurEnd, setSessionDurEnd] = useState(currentMonthRange.end)
-  const [sessionDurData, setSessionDurData] = useState(null)
-  const [sessionDurLoading, setSessionDurLoading] = useState(false)
-  const [sessionDurError, setSessionDurError] = useState('')
-
-  const [mppStart, setMppStart] = useState(currentMonthRange.start)
-  const [mppEnd, setMppEnd] = useState(currentMonthRange.end)
-  const [mppCampaignId, setMppCampaignId] = useState('')
-  const [mppCampaignOptions, setMppCampaignOptions] = useState([])
-  const [mppData, setMppData] = useState(null)
-  const [mppLoading, setMppLoading] = useState(false)
-  const [mppError, setMppError] = useState('')
 
   const loadEvents = useCallback(async () => {
     setLoading(true)
@@ -852,26 +829,6 @@ export default function App({ mode = 'campanhas' }) {
       .catch(() => setPermissoesError('Nao foi possivel carregar as permissoes.'))
   }, [activeView])
 
-  const loadComparativoCRM = useCallback(async (canalOverride) => {
-    if (!comparativoCRMStart || !comparativoCRMEnd) return
-    const canal = canalOverride !== undefined ? canalOverride : comparativoCRMCanal
-    setComparativoCRMLoading(true)
-    setComparativoCRMError('')
-    try {
-      const params = new URLSearchParams({ start: comparativoCRMStart, end: comparativoCRMEnd })
-      if (canal) params.set('canal', canal)
-      const res = await fetch(`/api/open-data/comparativo-crm?${params}`)
-      const payload = await res.json()
-      if (!res.ok) throw new Error(payload?.detail || 'Erro ao calcular comparativo CRM.')
-      setComparativoCRMData(payload)
-    } catch (err) {
-      setComparativoCRMError(err instanceof Error ? err.message : 'Erro inesperado.')
-      setComparativoCRMData(null)
-    } finally {
-      setComparativoCRMLoading(false)
-    }
-  }, [comparativoCRMStart, comparativoCRMEnd, comparativoCRMCanal])
-
 
   const loadSmsApuracao = useCallback(async () => {
     if (smsApuracaoNome.trim().length < 2) return
@@ -1135,69 +1092,6 @@ export default function App({ mode = 'campanhas' }) {
       setSmsClientesLoading(false)
     }
   }, [smsClientesStart, smsClientesEnd, smsClientesStatus])
-
-  const loadMppCampaigns = useCallback(async (start, end) => {
-    if (!start || !end) return
-    try {
-      const params = new URLSearchParams({ start, end })
-      const res = await fetch(`/api/open-data/mpp-campanhas?${params}`)
-      const text = await res.text()
-      let payload = null
-      try { payload = text ? JSON.parse(text) : null } catch (_) { /* handled below */ }
-      if (res.ok && payload?.items) setMppCampaignOptions(payload.items)
-    } catch (_) { /* silently ignore */ }
-  }, [])
-
-  useEffect(() => {
-    if (activeView === 'mpp-analise') {
-      setMppCampaignId('')
-      setMppCampaignOptions([])
-      loadMppCampaigns(mppStart, mppEnd)
-    }
-  }, [activeView, mppStart, mppEnd, loadMppCampaigns])
-
-  const loadMppAnalise = useCallback(async () => {
-    if (!mppStart || !mppEnd) return
-    setMppLoading(true)
-    setMppError('')
-    setMppData(null)
-    try {
-      const params = new URLSearchParams({ start: mppStart, end: mppEnd })
-      if (mppCampaignId) params.set('campaign_id', mppCampaignId)
-      const res = await fetch(`/api/open-data/mpp-analise?${params}`)
-      const text = await res.text()
-      let payload = null
-      try { payload = text ? JSON.parse(text) : null } catch (_) { /* handled below */ }
-      if (!res.ok) throw new Error(payload?.detail || `HTTP ${res.status}`)
-      if (!payload) throw new Error('A API não retornou dados.')
-      setMppData(payload)
-    } catch (err) {
-      setMppError(err instanceof Error ? err.message : 'Erro inesperado.')
-    } finally {
-      setMppLoading(false)
-    }
-  }, [mppStart, mppEnd, mppCampaignId])
-
-  const loadSessionDuration = useCallback(async () => {
-    if (!sessionDurStart || !sessionDurEnd) return
-    setSessionDurLoading(true)
-    setSessionDurError('')
-    setSessionDurData(null)
-    try {
-      const params = new URLSearchParams({ start: sessionDurStart, end: sessionDurEnd })
-      const res = await fetch(`/api/ga4/session-duration?${params}`)
-      const text = await res.text()
-      let payload = null
-      try { payload = text ? JSON.parse(text) : null } catch (_) { /* handled below */ }
-      if (!res.ok) throw new Error(payload?.detail || `HTTP ${res.status}`)
-      if (!payload) throw new Error('A API não retornou dados.')
-      setSessionDurData(payload)
-    } catch (err) {
-      setSessionDurError(err instanceof Error ? err.message : 'Erro inesperado.')
-    } finally {
-      setSessionDurLoading(false)
-    }
-  }, [sessionDurStart, sessionDurEnd])
 
   const saturationDays = useMemo(() => {
     const today = new Date()
@@ -3717,242 +3611,6 @@ export default function App({ mode = 'campanhas' }) {
     )
   }
 
-  const renderSessionDurationView = () => {
-    const fmtDur = (secs) => {
-      const s = Math.round(secs || 0)
-      const m = Math.floor(s / 60)
-      const rem = s % 60
-      return m > 0 ? `${m}min ${rem}s` : `${s}s`
-    }
-    return (
-      <section className="space-y-6">
-        <div className="rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-500 p-6 text-white shadow-lg">
-          <h1 className="text-2xl font-semibold tracking-tight md:text-4xl">Duração de Sessão GA4</h1>
-          <p className="mt-1 text-indigo-100 text-sm">Tempo médio de sessão dos clientes no site</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-          <div className="flex flex-wrap gap-4 items-end">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Data início</label>
-              <input
-                type="date"
-                value={sessionDurStart}
-                onChange={e => setSessionDurStart(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Data fim</label>
-              <input
-                type="date"
-                value={sessionDurEnd}
-                onChange={e => setSessionDurEnd(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-            <button
-              onClick={loadSessionDuration}
-              disabled={sessionDurLoading || !sessionDurStart || !sessionDurEnd}
-              className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors"
-            >
-              {sessionDurLoading ? 'Consultando...' : 'Consultar'}
-            </button>
-          </div>
-
-          {sessionDurError && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{sessionDurError}</div>
-          )}
-
-          {sessionDurLoading && (
-            <div className="flex items-center gap-2 text-slate-500 text-sm py-4">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
-              Consultando GA4...
-            </div>
-          )}
-
-          {!sessionDurLoading && sessionDurData && (
-            <>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 mb-1">Duração média da sessão</p>
-                  <p className="text-3xl font-bold text-indigo-600">{fmtDur(sessionDurData.avg_session_duration)}</p>
-                  <p className="text-xs text-slate-400 mt-1">{(sessionDurData.avg_session_duration || 0).toFixed(1)}s</p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500 mb-1">Total de sessões</p>
-                  <p className="text-3xl font-bold text-slate-700">{(sessionDurData.sessions || 0).toLocaleString('pt-BR')}</p>
-                </div>
-              </div>
-
-              <div>
-                <p className="text-sm font-semibold text-slate-700 mb-3">Engajamento de sessões</p>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {[
-                    { label: 'Bounce Rate', value: `${sessionDurData.bounce_rate ?? 0}%`, sub: 'sessões sem engajamento', color: 'text-rose-600' },
-                    { label: 'Sessões engajadas', value: (sessionDurData.engaged_sessions || 0).toLocaleString('pt-BR'), sub: `${sessionDurData.sessions ? Math.round(100 * sessionDurData.engaged_sessions / sessionDurData.sessions) : 0}% do total`, color: 'text-emerald-600' },
-                    { label: 'Sessões não engajadas', value: (sessionDurData.non_engaged_sessions || 0).toLocaleString('pt-BR'), sub: 'bounce + < 10s', color: 'text-amber-600' },
-                    { label: 'Duração média engajada', value: fmtDur(sessionDurData.avg_engaged_duration), sub: 'apenas sessões com engajamento', color: 'text-indigo-600' },
-                  ].map(card => (
-                    <div key={card.label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <p className="text-xs text-slate-500 mb-1">{card.label}</p>
-                      <p className={`text-xl font-bold ${card.color}`}>{card.value}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">{card.sub}</p>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-3 text-xs text-slate-400">
-                  * A GA4 Data API não expõe distribuição individual de sessões por faixa de tempo. Para análise detalhada por faixa (até 30s, 1min, etc.), use o relatório <strong>Exploração</strong> no GA4.
-                </p>
-              </div>
-
-              {sessionDurData.by_channel && sessionDurData.by_channel.length > 0 && (
-                <div className="overflow-x-auto">
-                  <p className="text-sm font-semibold text-slate-700 mb-2">Por canal</p>
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200">
-                        <th className="py-2 text-left font-semibold text-slate-600">Canal</th>
-                        <th className="py-2 text-right font-semibold text-slate-600">Sessões</th>
-                        <th className="py-2 text-right font-semibold text-indigo-600">Duração média</th>
-                        <th className="py-2 text-right font-semibold text-slate-600">Em segundos</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sessionDurData.by_channel.map((row, i) => (
-                        <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
-                          <td className="py-2 text-slate-700">{row.channel || '(não definido)'}</td>
-                          <td className="py-2 text-right text-slate-600">{(row.sessions || 0).toLocaleString('pt-BR')}</td>
-                          <td className="py-2 text-right font-semibold text-indigo-600">{fmtDur(row.avg_session_duration)}</td>
-                          <td className="py-2 text-right text-slate-400 text-xs">{(row.avg_session_duration || 0).toFixed(1)}s</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </section>
-    )
-  }
-
-  const renderMppAnaliseView = () => {
-    return (
-      <section className="space-y-6">
-        <div className="rounded-2xl bg-gradient-to-r from-rose-600 to-pink-500 p-6 text-white shadow-lg">
-          <h1 className="text-2xl font-semibold tracking-tight md:text-4xl">Análise MPP</h1>
-          <p className="mt-1 text-rose-100 text-sm">Mail Privacy Protection — classificação de aberturas reais vs. automáticas</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-          <div className="flex flex-wrap gap-4 items-end">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Data início</label>
-              <input
-                type="date"
-                value={mppStart}
-                onChange={e => setMppStart(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Data fim</label>
-              <input
-                type="date"
-                value={mppEnd}
-                onChange={e => setMppEnd(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Campanha (opcional)</label>
-              <select
-                value={mppCampaignId}
-                onChange={e => setMppCampaignId(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500 max-w-xs"
-              >
-                <option value="">Todas as campanhas</option>
-                {mppCampaignOptions.map(c => (
-                  <option key={c.campaign_id} value={c.campaign_id}>{c.nome_campanha}</option>
-                ))}
-              </select>
-            </div>
-            <button
-              onClick={loadMppAnalise}
-              disabled={mppLoading || !mppStart || !mppEnd}
-              className="rounded-lg bg-rose-600 px-5 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 transition-colors"
-            >
-              {mppLoading ? 'Consultando...' : 'Consultar'}
-            </button>
-          </div>
-
-          {mppError && (
-            <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{mppError}</div>
-          )}
-
-          {mppLoading && (
-            <div className="flex items-center gap-2 text-slate-500 text-sm py-4">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-rose-500 border-t-transparent" />
-              Analisando aberturas...
-            </div>
-          )}
-
-          {!mppLoading && mppData && (
-            <>
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                {[
-                  { label: 'Total Aberturas', value: (mppData.total || 0).toLocaleString('pt-BR'), color: 'text-slate-700' },
-                  { label: 'Aberturas MPP', value: (mppData.mpp || 0).toLocaleString('pt-BR'), color: 'text-rose-600' },
-                  { label: 'Aberturas Reais', value: (mppData.real || 0).toLocaleString('pt-BR'), color: 'text-emerald-600' },
-                  { label: '% MPP', value: `${mppData.pct_mpp ?? 0}%`, color: mppData.pct_mpp >= 50 ? 'text-rose-600' : 'text-amber-600' },
-                ].map(card => (
-                  <div key={card.label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="text-xs text-slate-500 mb-1">{card.label}</p>
-                    <p className={`text-2xl font-bold ${card.color}`}>{card.value}</p>
-                  </div>
-                ))}
-              </div>
-
-              {mppData.por_dominio && mppData.por_dominio.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200">
-                        <th className="py-2 text-left font-semibold text-slate-600">Domínio</th>
-                        <th className="py-2 text-right font-semibold text-slate-600">Total</th>
-                        <th className="py-2 text-right font-semibold text-rose-600">MPP</th>
-                        <th className="py-2 text-right font-semibold text-emerald-600">Reais</th>
-                        <th className="py-2 text-right font-semibold text-slate-600">% MPP</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {mppData.por_dominio.map((row, i) => (
-                        <tr key={i} className="border-b border-slate-100 hover:bg-slate-50">
-                          <td className="py-2 text-slate-700 font-mono text-xs">{row.domain}</td>
-                          <td className="py-2 text-right text-slate-700">{(row.total || 0).toLocaleString('pt-BR')}</td>
-                          <td className="py-2 text-right text-rose-600">{(row.mpp || 0).toLocaleString('pt-BR')}</td>
-                          <td className="py-2 text-right text-emerald-600">{(row.real || 0).toLocaleString('pt-BR')}</td>
-                          <td className="py-2 text-right">
-                            <span className={`font-semibold ${row.pct_mpp >= 80 ? 'text-rose-600' : row.pct_mpp >= 50 ? 'text-amber-600' : 'text-slate-600'}`}>
-                              {row.pct_mpp}%
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <p className="mt-2 text-xs text-slate-400">Top 25 domínios por volume de aberturas</p>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </section>
-    )
-  }
-
   const renderSmsClientesView = () => {
     const exportCsv = () => {
       if (!smsClientesData) return
@@ -4094,146 +3752,6 @@ export default function App({ mode = 'campanhas' }) {
     )
   }
 
-  const renderComparativoCRMView = () => (
-    <section className="space-y-5">
-      <section className="rounded-2xl bg-gradient-to-r from-indigo-700 to-blue-600 p-6 text-white shadow-soft md:p-8">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight md:text-4xl">Comparativo CRM</h1>
-            <p className="mt-2 text-sm text-indigo-100 md:text-base">
-              Atribuicao vs Influencia — mesma base de pedidos, duas metodologias de calculo de receita CRM.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-white/70">Canal</span>
-              <div className="flex rounded-lg overflow-hidden border border-white/30">
-                {[
-                  { value: '',          label: 'Todos' },
-                  { value: 'VAREJO',    label: 'Loja' },
-                  { value: 'ECOMMERCE', label: 'E-comm' },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => { setComparativoCRMCanal(opt.value); loadComparativoCRM(opt.value) }}
-                    className={`px-3 py-2 text-xs font-semibold transition ${
-                      comparativoCRMCanal === opt.value
-                        ? 'bg-white text-indigo-700'
-                        : 'bg-white/15 text-white hover:bg-white/25'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className="flex flex-col gap-1 text-sm text-white/90">
-              Inicio
-              <input
-                type="date"
-                value={comparativoCRMStart}
-                onChange={(e) => setComparativoCRMStart(e.target.value)}
-                className="rounded-lg border border-white/40 bg-white/95 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm text-white/90">
-              Fim
-              <input
-                type="date"
-                value={comparativoCRMEnd}
-                onChange={(e) => setComparativoCRMEnd(e.target.value)}
-                className="rounded-lg border border-white/40 bg-white/95 px-3 py-2 text-sm text-slate-900"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={loadComparativoCRM}
-              className="self-end rounded-xl bg-white/15 px-4 py-2 text-sm font-semibold transition hover:bg-white/25"
-            >
-              Atualizar
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {comparativoCRMError && (
-        <section className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {comparativoCRMError}
-        </section>
-      )}
-
-      {comparativoCRMLoading ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-soft">
-          <p className="text-sm text-slate-500">Calculando comparativo... Isso pode levar alguns segundos.</p>
-        </section>
-      ) : comparativoCRMData && (
-        <section className="grid gap-5 md:grid-cols-3">
-          <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-6 shadow-soft">
-            <div className="mb-4">
-              <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-indigo-700">
-                Modelo 1 — Atribuicao (Emarsys)
-              </span>
-            </div>
-            <p className="text-xs text-indigo-500">Emarsys atribui uma fracao do valor do pedido ao canal CRM</p>
-            <div className="mt-5 space-y-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">Receita CRM (Atribuida)</p>
-                <p className="mt-1 text-3xl font-bold text-indigo-900">{formatCurrency(comparativoCRMData.receita_atribuicao)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">Valor Total dos Pedidos</p>
-                <p className="mt-1 text-xl font-semibold text-indigo-800">{formatCurrency(comparativoCRMData.valor_pedidos)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">Pedidos Atribuidos</p>
-                <p className="mt-1 text-xl font-semibold text-indigo-800">{Number(comparativoCRMData.pedidos).toLocaleString('pt-BR')}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 shadow-soft">
-            <div className="mb-4">
-              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                Modelo 2 — Influencia (Binario)
-              </span>
-            </div>
-            <p className="text-xs text-emerald-500">100% do valor do pedido e creditado ao CRM se houver qualquer atribuicao</p>
-            <div className="mt-5 space-y-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">Receita CRM (Influencia)</p>
-                <p className="mt-1 text-3xl font-bold text-emerald-900">{formatCurrency(comparativoCRMData.valor_pedidos)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-emerald-600">Pedidos Influenciados</p>
-                <p className="mt-1 text-xl font-semibold text-emerald-800">{Number(comparativoCRMData.pedidos).toLocaleString('pt-BR')}</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-soft">
-            <div className="mb-4">
-              <span className="rounded-full bg-rose-100 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-rose-700">
-                Somente Transacional
-              </span>
-            </div>
-            <p className="text-xs text-rose-400">Pedidos atribuidos exclusivamente a campanhas transacionais (sem nenhuma campanha de marketing)</p>
-            <div className="mt-5 space-y-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">Receita Transacional</p>
-                <p className="mt-1 text-3xl font-bold text-rose-900">{formatCurrency(comparativoCRMData.receita_transacional)}</p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">Pedidos Transacionais</p>
-                <p className="mt-1 text-xl font-semibold text-rose-800">{Number(comparativoCRMData.pedidos_transacional).toLocaleString('pt-BR')}</p>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-    </section>
-  )
-
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-5 px-3 py-4 sm:px-4 md:px-6 md:py-6 lg:px-8">
       <div className="grid gap-4 md:grid-cols-[260px_1fr]">
@@ -4278,7 +3796,6 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'utm' && renderUtmView()}
           {activeView === 'users' && userManagementEnabled && renderUsersView()}
           {activeView === 'permissoes' && renderPermissoesView()}
-          {activeView === 'comparativo-crm' && renderComparativoCRMView()}
           {activeView === 'campanha-detalhe' && renderCampanhaDetalheView()}
           {activeView === 'perfil-cliente' && <PerfilClientePage />}
           {activeView === 'carga-vendas' && <CargaVendasPage />}
@@ -4288,8 +3805,6 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'cupons-voucher' && <CuponsVoucherPage />}
           {activeView === 'usuarios' && <UsuariosPage />}
           {activeView === 'sms-clientes' && renderSmsClientesView()}
-          {activeView === 'mpp-analise' && renderMppAnaliseView()}
-          {activeView === 'session-duration' && renderSessionDurationView()}
         </div>
       </div>
 

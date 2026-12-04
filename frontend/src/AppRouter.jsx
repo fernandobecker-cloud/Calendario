@@ -6,7 +6,6 @@ import GanttPage from './components/gantt/GanttPage'
 import ResultadoGeralPage from './components/ResultadoGeralPage'
 import AuditoriaPage from './components/AuditoriaPage'
 import AdmPage from './components/AdmPage'
-import PortalMapPage from './components/PortalMapPage'
 import EmarsysPage from './components/EmarsysPage'
 import ResultadosNpiPage from './components/ResultadosNpiPage'
 import ReceitaPosDisparoPage from './components/ReceitaPosDisparoPage'
@@ -24,7 +23,6 @@ const ALL_TABS = [
   { to: '/gantt', label: 'Projetos', key: 'projetos' },
   { to: '/auditoria', label: 'Auditoria', key: 'auditoria' },
   { to: '/adm', label: 'Adm', key: 'adm' },
-  { to: '/mapa-portal', label: 'Mapa', key: 'mapa' },
   { to: '/emarsys', label: 'Emarsys', key: 'emarsys' },
   { to: '/receita-pos-disparo', label: 'Receita Pós-Disparo', key: 'receita-pos-disparo' },
   { to: '/catalogo-agente', label: 'Catálogo do Agente', key: 'catalogo-agente' },
@@ -41,7 +39,7 @@ function TopNavigation({ currentRole, viewerTabs, currentUsername, nome, podeAud
     if (currentRole === 'sac') return tab.key === 'sac-disparos'
     if (tab.key === 'sac-disparos') return currentRole === 'admin'
     if (currentRole === 'comercial') return tab.key === 'resultado-geral' || tab.key === 'resultados-npi'
-    if (tab.key === 'adm' || tab.key === 'mapa' || tab.key === 'emarsys' || tab.key === 'receita-pos-disparo' || tab.key === 'catalogo-agente' || tab.key === 'filas') return currentRole === 'admin'
+    if (tab.key === 'adm' || tab.key === 'emarsys' || tab.key === 'receita-pos-disparo' || tab.key === 'catalogo-agente' || tab.key === 'filas') return currentRole === 'admin'
     if (tab.key === 'auditoria') return podeAuditoria
     if (currentRole === 'admin') return true
     if (viewerTabs && viewerTabs[tab.key] === false) return false
@@ -324,7 +322,6 @@ export default function AppRouter() {
                 <Route path="/sac-disparos" element={currentRole === 'sac' || currentRole === 'admin' ? <SacUltimosDisparosPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/auditoria" element={podeAuditoria ? <AuditoriaPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/adm" element={currentRole === 'admin' ? <AdmPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/mapa-portal" element={currentRole === 'admin' ? <PortalMapPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/emarsys" element={currentRole === 'admin' ? <EmarsysPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/receita-pos-disparo" element={currentRole === 'admin' ? <ReceitaPosDisparoPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/catalogo-agente" element={currentRole === 'admin' ? <CatalogoAgentePage /> : <Navigate to={defaultRoute} replace />} />
