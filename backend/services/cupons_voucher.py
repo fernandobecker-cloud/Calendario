@@ -103,13 +103,31 @@ def _url(caminho_ou_url: str) -> str:
     return f"{COUPON_BASE_URL}/{caminho_ou_url.lstrip('/')}"
 
 
+def _permissao(metodo: str, url: str) -> str:
+    if "/exports" in url:
+        if metodo == "POST":
+            return "coupon.pools.exports.create"
+        return "coupon.pools.exports.download" if "download" in url else "coupon.pools.exports.get"
+    return "coupon.pools.list" if url.rstrip("/").endswith("couponPools") else "coupon.pools.get"
+
+
+def _acao(metodo: str, url: str) -> str:
+    return {
+        "coupon.pools.exports.create": "iniciar o export",
+        "coupon.pools.exports.get": "acompanhar o export",
+        "coupon.pools.exports.download": "baixar o export",
+        "coupon.pools.list": "listar os conjuntos",
+        "coupon.pools.get": "ler o conjunto",
+    }[_permissao(metodo, url)]
+
+
 def _chamar(cliente: EmarsysClient, metodo: str, caminho: str, **kwargs) -> requests.Response:
     url = _url(caminho)
     resp = requests.request(metodo, url, headers=cliente.headers(), timeout=60, **kwargs)
     if resp.status_code in (401, 403):
         raise CuponsErro(
-            f"Sem permissão na API de vouchers (HTTP {resp.status_code}). Confira se a credencial OAuth do "
-            "portal tem coupon.pools.list, .get, .exports.create, .exports.get e .exports.download ativas."
+            f"Sem permissão na API de vouchers (HTTP {resp.status_code}) ao {_acao(metodo, url)}: ative "
+            f"{_permissao(metodo, url)} na credencial OAuth do portal."
         )
     if resp.status_code >= 400:
         raise CuponsErro(f"API de vouchers devolveu HTTP {resp.status_code} em {metodo} {url}: {resp.text[:300]}")

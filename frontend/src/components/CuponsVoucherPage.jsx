@@ -31,12 +31,32 @@ export default function CuponsVoucherPage() {
     carregarSituacao()
   }, [carregarSituacao])
 
-  // Enquanto a sincronização roda, atualiza a situação a cada 15 s.
+  // Enquanto a sincronização roda (ou acabou de ser pedida), atualiza a situação
+  // a cada 5 s; quando termina, troca o aviso pelo resultado.
+  const [aguardando, setAguardando] = useState(false)
   useEffect(() => {
-    if (!situacao?.rodando) return undefined
-    const id = setInterval(carregarSituacao, 15000)
+    if (!situacao?.rodando && !aguardando) return undefined
+    const id = setInterval(carregarSituacao, 5000)
     return () => clearInterval(id)
-  }, [situacao?.rodando, carregarSituacao])
+  }, [situacao?.rodando, aguardando, carregarSituacao])
+
+  useEffect(() => {
+    if (!aguardando || !situacao || situacao.rodando) return
+    const fim = situacao.ultima_execucao?.fim
+    if (!fim || fim === aguardando.fimAnterior) return
+    setAguardando(false)
+    const res = situacao.ultima_execucao
+    const comErro = (res.resultado?.conjuntos || []).filter((c) => c.erro).length
+    if (res.erro) {
+      setAviso('')
+      setErro(`Sincronização falhou: ${res.erro}`)
+    } else if (comErro) {
+      setAviso('')
+      setErro(`Sincronização concluída com erro em ${comErro} conjunto(s). Veja a tabela abaixo.`)
+    } else {
+      setAviso(`Sincronização concluída: ${n(res.resultado?.linhas)} cupom(ns) lidos.`)
+    }
+  }, [situacao, aguardando])
 
   const testar = async () => {
     setOcupado('testar')
@@ -58,7 +78,8 @@ export default function CuponsVoucherPage() {
     setAviso('')
     try {
       await chamar(`/api/cupons-voucher/sincronizar?completa=${completa}`, { method: 'POST' })
-      setAviso('Sincronização iniciada. Pode levar alguns minutos; a tabela abaixo se atualiza sozinha.')
+      setAguardando({ fimAnterior: situacao?.ultima_execucao?.fim || null })
+      setAviso('Sincronização em andamento. Pode levar alguns minutos; a tabela abaixo se atualiza sozinha.')
       await carregarSituacao()
     } catch (err) {
       setErro(err.message)
