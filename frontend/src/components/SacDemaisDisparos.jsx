@@ -70,7 +70,6 @@ function CartaoCupom({ resultado }) {
   const voucher = resultado.cupons_voucher || {}
   const vouchers = voucher.itens || []
   const contatos = new Set(vouchers.map((v) => v.contact_id))
-  const mensagemCupom = (resultado.items || []).find(falaDeCupom)
   const temCupom = vouchers.length > 0 || Boolean(cupomCampo?.valor)
   const atualizado = voucher.atualizado_em ? formatarData(voucher.atualizado_em) : null
 
@@ -108,14 +107,6 @@ function CartaoCupom({ resultado }) {
           Nenhum cupom encontrado para esse cliente. Ele ainda não fez o cadastro de primeira compra, ou o cupom foi
           gerado depois da última atualização{atualizado ? ` (${atualizado})` : ''}. Oriente o cliente a concluir o
           cadastro e, se ele disser que já fez, tente de novo em 30 minutos ou avise o CRM.
-        </p>
-      )}
-
-      {temCupom && (
-        <p className="mt-4 text-sm text-slate-600">
-          {mensagemCupom
-            ? `Mensagem do cupom: enviada por ${ROTULO_CANAL[mensagemCupom.canal] || mensagemCupom.canal} em ${formatarData(mensagemCupom.data_envio)} — ${statusDoDisparo(mensagemCupom).texto.toLowerCase()}.`
-            : 'Nenhuma mensagem com "cupom" no nome aparece entre os últimos 10 disparos para esse cliente.'}
         </p>
       )}
 
@@ -186,7 +177,7 @@ export default function SacDemaisDisparos({ onVoltar }) {
       <section className="mb-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-500 p-6 text-white shadow-soft md:p-8">
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Demais disparos</h1>
         <p className="mt-2 text-sm text-indigo-100 md:text-base">
-          Busca pelo CPF do cliente e mostra o cupom de primeira compra e os últimos 10 disparos de CRM (e-mail, SMS e
+          Busca pelo CPF do cliente e mostra os cupons do cliente e os últimos 10 disparos de CRM (e-mail, SMS e
           WhatsApp), com o status de cada um.
         </p>
       </section>

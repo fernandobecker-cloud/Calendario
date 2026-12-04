@@ -13,7 +13,7 @@ const OPCOES = [
   {
     tipo: 'disparos',
     titulo: 'Demais disparos',
-    texto: 'Cliente não recebeu o cupom de primeira compra ou outra mensagem: cupom e últimos 10 disparos de e-mail, SMS e WhatsApp.',
+    texto: 'Cliente não recebeu o cupom ou outra mensagem: cupons do cliente e últimos 10 disparos de e-mail, SMS e WhatsApp.',
   },
 ]
 
