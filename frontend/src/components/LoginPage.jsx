@@ -120,7 +120,7 @@ export default function LoginPage({ onLogin, sessionMessage }) {
           {etapa === 'login' && (
             <form onSubmit={continuar} className="space-y-4">
               <label className="flex flex-col gap-1.5 text-sm">
-                <span className="font-medium text-slate-700">Usuario</span>
+                <span className="font-medium text-slate-700">Usuário ou e-mail</span>
                 <input type="text" required autoFocus autoComplete="username" autoCapitalize="none"
                   value={username} onChange={(e) => setUsername(e.target.value)} className={CAMPO} />
               </label>

@@ -499,10 +499,10 @@ def _me(user: AuthUser) -> dict[str, Any]:
 
 @app.post("/api/login")
 def login(payload: LoginPayload, request: Request) -> dict[str, Any]:
-    chave = payload.username.strip().lower()
+    chave = usuarios.resolver_login(payload.username)
     if usuarios.bloqueado(chave):
         raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
-    user = authenticate_user(payload.username, payload.password)
+    user = authenticate_user(chave, payload.password)
     if user is None:
         usuarios.registra_erro(chave)
         raise HTTPException(status_code=401, detail="Usuario ou senha incorretos.")
@@ -520,7 +520,7 @@ def login_iniciar(payload: LoginInicioPayload) -> dict[str, Any]:
 
     Login inexistente responde "teams" como se tivesse enviado, para nao revelar quem existe.
     """
-    chave = payload.username.strip().lower()
+    chave = usuarios.resolver_login(payload.username)
     if usuarios.bloqueado(chave):
         raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
     if _is_fixed_username(chave):
@@ -536,7 +536,7 @@ def login_iniciar(payload: LoginInicioPayload) -> dict[str, Any]:
 
 @app.post("/api/login/codigo")
 def login_codigo(payload: LoginCodigoPayload) -> dict[str, Any]:
-    chave = payload.username.strip().lower()
+    chave = usuarios.resolver_login(payload.username)
     if usuarios.bloqueado(chave):
         raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
     if not usuarios.conferir_codigo(chave, payload.codigo):

@@ -193,6 +193,16 @@ def buscar(login: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM usuarios WHERE login = ?", (login,)).fetchone()
 
 
+def resolver_login(texto: str) -> str:
+    """Aceita login ou e-mail na tela de entrada; devolve o login (minúsculo)."""
+    texto = texto.strip().lower()
+    if "@" not in texto:
+        return texto
+    with _conexao() as conn:
+        rows = conn.execute("SELECT login FROM usuarios WHERE lower(email) = ? AND ativo = 1", (texto,)).fetchall()
+    return rows[0]["login"] if len(rows) == 1 else texto
+
+
 def listar() -> list[dict[str, Any]]:
     with _conexao() as conn:
         rows = conn.execute("SELECT * FROM usuarios ORDER BY ativo DESC, nome COLLATE NOCASE").fetchall()
