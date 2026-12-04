@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import App from './App'
-import { clearCredentials, isStoredAuthenticated } from './auth'
+import { clearCredentials, isStoredAuthenticated, logoutServer } from './auth'
 import GanttPage from './components/gantt/GanttPage'
 import ResultadoGeralPage from './components/ResultadoGeralPage'
 import AuditoriaPage from './components/AuditoriaPage'
@@ -14,6 +14,7 @@ import SacUltimosDisparosPage from './components/SacUltimosDisparosPage'
 import CatalogoAgentePage from './components/CatalogoAgentePage'
 import FilasPage from './components/FilasPage'
 import LoginPage from './components/LoginPage'
+import TrocarSenha from './components/TrocarSenha'
 
 const ALL_TABS = [
   { to: '/resultado-geral', label: 'Resultado Geral', key: 'resultado-geral' },
@@ -30,21 +31,18 @@ const ALL_TABS = [
   { to: '/filas-atendimento', label: 'Filas', key: 'filas' },
 ]
 
-// 14 min 30 s — desloga antes dos 15 min do Render free entrar em sleep
-const INACTIVITY_MS = 14 * 60 * 1000 + 30 * 1000
-// Admin fica 2h sem ser deslogado (pedido do CRM: fluxos longos, como o envio
-// em massa da Emarsys, derrubavam a sessao no meio). Demais perfis seguem 14min30s.
-const INACTIVITY_MS_ADMIN = 2 * 60 * 60 * 1000
+// Sem uso por 12 h, desconecta (mesmo prazo da sessão no servidor). Vale para todos os perfis.
+const INACTIVITY_MS = 12 * 60 * 60 * 1000
 
 const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click']
 
-function TopNavigation({ currentRole, viewerTabs, currentUsername, onLogout }) {
+function TopNavigation({ currentRole, viewerTabs, currentUsername, nome, podeAuditoria, loginIndividual, onTrocarSenha, onLogout }) {
   const visibleTabs = ALL_TABS.filter((tab) => {
     if (currentRole === 'sac') return tab.key === 'sac-disparos'
     if (tab.key === 'sac-disparos') return currentRole === 'admin'
     if (currentRole === 'comercial') return tab.key === 'resultado-geral' || tab.key === 'resultados-npi'
     if (tab.key === 'adm' || tab.key === 'mapa' || tab.key === 'emarsys' || tab.key === 'receita-pos-disparo' || tab.key === 'catalogo-agente' || tab.key === 'filas') return currentRole === 'admin'
-    if (tab.key === 'auditoria') return currentUsername === 'crmiplaceadm'
+    if (tab.key === 'auditoria') return podeAuditoria
     if (currentRole === 'admin') return true
     if (viewerTabs && viewerTabs[tab.key] === false) return false
     return true
@@ -88,7 +86,18 @@ function TopNavigation({ currentRole, viewerTabs, currentUsername, onLogout }) {
 
         <div className="flex shrink-0 items-center gap-3">
           {currentUsername && (
-            <span className="hidden text-xs text-slate-400 sm:block">{currentUsername}</span>
+            loginIndividual ? (
+              <button
+                type="button"
+                onClick={onTrocarSenha}
+                title="Trocar senha"
+                className="hidden text-xs text-slate-500 hover:text-slate-900 hover:underline sm:block"
+              >
+                {nome || currentUsername}
+              </button>
+            ) : (
+              <span className="hidden text-xs text-slate-400 sm:block">{nome || currentUsername}</span>
+            )
           )}
           <button
             type="button"
@@ -116,6 +125,15 @@ function TopNavigation({ currentRole, viewerTabs, currentUsername, onLogout }) {
               {tab.label}
             </NavLink>
           ))}
+          {loginIndividual && (
+            <button
+              type="button"
+              onClick={() => { setMenuAberto(false); onTrocarSenha() }}
+              className="mt-1 block w-full rounded-lg border-t border-slate-100 px-4 py-3 text-left text-sm font-semibold text-slate-500 hover:bg-slate-100"
+            >
+              Trocar senha ({nome || currentUsername})
+            </button>
+          )}
         </nav>
       )}
     </header>
@@ -127,6 +145,8 @@ export default function AppRouter() {
   const [currentRole, setCurrentRole] = useState(null)
   const [currentUsername, setCurrentUsername] = useState(null)
   const [viewerTabs, setViewerTabs] = useState(null)
+  const [perfil, setPerfil] = useState(null) // { nome, permissoes, trocar_senha, login_individual }
+  const [trocandoSenha, setTrocandoSenha] = useState(false)
   const [sessionMessage, setSessionMessage] = useState(null)
   const inactivityTimer = useRef(null)
 
@@ -140,7 +160,8 @@ export default function AppRouter() {
   }, [])
 
   const handleLogout = useCallback((reason = null) => {
-    clearCredentials()
+    if (reason === 'expirada') clearCredentials()
+    else logoutServer()
     if (inactivityTimer.current) {
       clearTimeout(inactivityTimer.current)
       inactivityTimer.current = null
@@ -148,19 +169,22 @@ export default function AppRouter() {
     setCurrentRole(null)
     setCurrentUsername(null)
     setViewerTabs(null)
+    setPerfil(null)
+    setTrocandoSenha(false)
     setSessionMessage(
       reason === 'inactivity'
-        ? 'Sessao encerrada por inatividade. Para continuar, atualize a pagina (F5) e faca login novamente.'
-        : null
+        ? 'Sessão encerrada por inatividade. Entre novamente para continuar.'
+        : reason === 'expirada'
+          ? 'Sua sessão expirou. Entre novamente para continuar.'
+          : null
     )
     setAuthState('unauthenticated')
   }, [])
 
   const resetInactivityTimer = useCallback(() => {
     if (inactivityTimer.current) clearTimeout(inactivityTimer.current)
-    const limite = currentRole === 'admin' ? INACTIVITY_MS_ADMIN : INACTIVITY_MS
-    inactivityTimer.current = setTimeout(() => handleLogout('inactivity'), limite)
-  }, [handleLogout, currentRole])
+    inactivityTimer.current = setTimeout(() => handleLogout('inactivity'), INACTIVITY_MS)
+  }, [handleLogout])
 
   // Liga/desliga o timer de inatividade conforme o estado de autenticacao
   useEffect(() => {
@@ -203,7 +227,8 @@ export default function AppRouter() {
       const me = await res.json()
       setCurrentRole(me.role)
       setCurrentUsername(me.username)
-      if (me.role !== 'admin') await fetchViewerTabs()
+      setPerfil(me)
+      if (me.role !== 'admin' && !me.trocar_senha) await fetchViewerTabs()
       setAuthState('authenticated')
     } catch {
       clearCredentials()
@@ -215,13 +240,28 @@ export default function AppRouter() {
     checkAuth()
   }, [checkAuth])
 
-  const handleLogin = useCallback(async (username, role) => {
+  const handleLogin = useCallback(async (me) => {
     setSessionMessage(null)
-    setCurrentUsername(username)
-    setCurrentRole(role)
-    if (role !== 'admin') await fetchViewerTabs()
+    setCurrentUsername(me.username)
+    setCurrentRole(me.role)
+    setPerfil(me)
+    if (me.role !== 'admin' && !me.trocar_senha) await fetchViewerTabs()
     setAuthState('authenticated')
   }, [fetchViewerTabs])
+
+  // Qualquer chamada /api com 401 (sessão vencida ou usuário desativado) volta ao login.
+  useEffect(() => {
+    const aoExpirar = () => handleLogout('expirada')
+    window.addEventListener('sessao-expirada', aoExpirar)
+    return () => window.removeEventListener('sessao-expirada', aoExpirar)
+  }, [handleLogout])
+
+  const senhaTrocada = useCallback(async () => {
+    const eraObrigatoria = perfil?.trocar_senha
+    setTrocandoSenha(false)
+    setPerfil((p) => ({ ...p, trocar_senha: false }))
+    if (eraObrigatoria && currentRole !== 'admin') await fetchViewerTabs()
+  }, [perfil, currentRole, fetchViewerTabs])
 
   if (authState === 'loading') {
     return (
@@ -235,6 +275,19 @@ export default function AppRouter() {
     return <LoginPage onLogin={handleLogin} sessionMessage={sessionMessage} />
   }
 
+  // Senha provisória: só libera o portal depois de criar a senha.
+  if (perfil?.trocar_senha) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-soft">
+          <TrocarSenha obrigatoria nome={perfil.nome} onConcluido={senhaTrocada} onSair={() => handleLogout()} />
+        </div>
+      </div>
+    )
+  }
+
+  const podeAuditoria = Boolean(perfil?.permissoes?.includes('auditoria'))
+
   return (
     <BrowserRouter>
       <div className="min-h-screen bg-slate-50">
@@ -242,8 +295,19 @@ export default function AppRouter() {
           currentRole={currentRole}
           viewerTabs={viewerTabs}
           currentUsername={currentUsername}
-          onLogout={handleLogout}
+          nome={perfil?.nome}
+          podeAuditoria={podeAuditoria}
+          loginIndividual={Boolean(perfil?.login_individual && perfil?.metodo === 'senha')}
+          onTrocarSenha={() => setTrocandoSenha(true)}
+          onLogout={() => handleLogout()}
         />
+        {trocandoSenha && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true">
+            <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+              <TrocarSenha onConcluido={senhaTrocada} onCancelar={() => setTrocandoSenha(false)} />
+            </div>
+          </div>
+        )}
         <Routes>
           {(() => {
             // SAC so acessa "Últimos Disparos" - qualquer outra rota volta pra la
@@ -258,7 +322,7 @@ export default function AppRouter() {
                 <Route path="/resultado-geral" element={currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <ResultadoGeralPage currentRole={currentRole} />} />
                 <Route path="/resultados-npi" element={currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <ResultadosNpiPage currentRole={currentRole} />} />
                 <Route path="/sac-disparos" element={currentRole === 'sac' || currentRole === 'admin' ? <SacUltimosDisparosPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/auditoria" element={currentUsername === 'crmiplaceadm' ? <AuditoriaPage /> : <Navigate to={defaultRoute} replace />} />
+                <Route path="/auditoria" element={podeAuditoria ? <AuditoriaPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/adm" element={currentRole === 'admin' ? <AdmPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/mapa-portal" element={currentRole === 'admin' ? <PortalMapPage /> : <Navigate to={defaultRoute} replace />} />
                 <Route path="/emarsys" element={currentRole === 'admin' ? <EmarsysPage /> : <Navigate to={defaultRoute} replace />} />

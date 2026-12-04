@@ -7,6 +7,7 @@ import BriefingsPanel from './components/BriefingsPanel'
 import PerfilClientePage from './components/PerfilClientePage'
 import CargaVendasPage from './components/CargaVendasPage'
 import CuponsVoucherPage from './components/CuponsVoucherPage'
+import UsuariosPage from './components/UsuariosPage'
 import { ImportarPlanejamento, ResultadoEmarsys } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
@@ -57,6 +58,7 @@ const CAMPANHAS_MENU_ITEMS = [
 ]
 
 const ADM_MENU_ITEMS = [
+  { key: 'usuarios', label: 'Usuários' },
   { key: 'open-data', label: 'Open Data Emarsys' },
   { key: 'carga-vendas', label: 'Carga de Vendas' },
   { key: 'automation-results', label: 'Resultados de Automacoes' },
@@ -4284,6 +4286,7 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'acessorios' && renderAcessoriosView()}
           {activeView === 'cupom' && renderCupomView()}
           {activeView === 'cupons-voucher' && <CuponsVoucherPage />}
+          {activeView === 'usuarios' && <UsuariosPage />}
           {activeView === 'sms-clientes' && renderSmsClientesView()}
           {activeView === 'mpp-analise' && renderMppAnaliseView()}
           {activeView === 'session-duration' && renderSessionDurationView()}

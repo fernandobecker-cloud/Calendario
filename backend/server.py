@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import secrets
-import sqlite3
 import unicodedata
 from base64 import b64decode
 from datetime import date
@@ -20,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.services import calendario
+from backend.services import usuarios
 from backend.ga4_client import (
     get_crm_assisted_conversions,
     get_abandoned_cart_coupon_orders,
@@ -44,12 +43,12 @@ from backend.routes.cupons_voucher import router as cupons_voucher_router
 from backend.routes.relatorio_apple import router as relatorio_apple_router
 from backend.routes.agente_catalogo import router as agente_catalogo_router
 from backend.routes.filas_publico import router as filas_publico_router
+from backend.routes.usuarios import router as usuarios_router
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
 FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
-AUTH_DB_PATH = ROOT_DIR / "auth_users.db"
 
 AUTH_USERNAME = os.getenv("AUTH_USERNAME", "").strip()
 AUTH_PASSWORD = os.getenv("AUTH_PASSWORD", "").strip()
@@ -80,6 +79,7 @@ app.include_router(cupons_voucher_router)
 app.include_router(relatorio_apple_router)
 app.include_router(agente_catalogo_router)
 app.include_router(filas_publico_router)
+app.include_router(usuarios_router)
 
 
 @app.on_event("startup")
@@ -105,24 +105,33 @@ def has_dual_env_auth() -> bool:
     return bool(AUTH_USERNAME and AUTH_PASSWORD and AUTH_USERNAME_2 and AUTH_PASSWORD_2)
 
 
-class UserCreatePayload(BaseModel):
-    username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=128)
-    role: Literal["admin", "user"] = "user"
-
-
-class UpdateRolePayload(BaseModel):
-    role: Literal["admin", "user"]
-
-
 class UpdatePasswordPayload(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=PASSWORD_MIN_LENGTH, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
+class LoginPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class LoginInicioPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+
+
+class LoginCodigoPayload(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    codigo: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AuthUser(BaseModel):
     username: str
     role: Literal["admin", "user", "comercial", "sac"]
+    nome: str = ""
+    auditoria: bool = False
+    trocar_senha: bool = False
+    origem: Literal["fixo", "banco"] = "fixo"
+    metodo: Literal["senha", "teams"] = "senha"
 
 
 def parse_allowed_origins() -> list[str]:
@@ -142,12 +151,6 @@ app.add_middleware(
 )
 
 
-def get_db_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(AUTH_DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
 def normalize_username(username: str) -> str:
     normalized = username.strip().lower()
     if not normalized:
@@ -157,124 +160,13 @@ def normalize_username(username: str) -> str:
     return normalized
 
 
-def hash_password(password: str) -> str:
-    salt = os.urandom(16)
-    iterations = 150_000
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    try:
-        algorithm, iterations_raw, salt_hex, digest_hex = password_hash.split("$", maxsplit=3)
-    except ValueError:
-        return False
-
-    if algorithm != "pbkdf2_sha256":
-        return False
-
-    try:
-        iterations = int(iterations_raw)
-        salt = bytes.fromhex(salt_hex)
-        expected_digest = bytes.fromhex(digest_hex)
-    except ValueError:
-        return False
-
-    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    return secrets.compare_digest(candidate, expected_digest)
-
-
-def init_user_store() -> None:
-    with get_db_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                username TEXT PRIMARY KEY,
-                password_hash TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.commit()
-
-
-def get_user(username: str) -> sqlite3.Row | None:
-    with get_db_connection() as conn:
-        return conn.execute(
-            "SELECT username, password_hash, role, created_at FROM users WHERE username = ?",
-            (username,),
-        ).fetchone()
-
-
-def user_count() -> int:
-    with get_db_connection() as conn:
-        row = conn.execute("SELECT COUNT(*) AS total FROM users").fetchone()
-    return int(row["total"]) if row else 0
-
-
-def admin_count() -> int:
-    with get_db_connection() as conn:
-        row = conn.execute("SELECT COUNT(*) AS total FROM users WHERE role = 'admin'").fetchone()
-    return int(row["total"]) if row else 0
-
-
-def create_user_record(username: str, password: str, role: Literal["admin", "user"]) -> None:
-    password_hash = hash_password(password)
-    with get_db_connection() as conn:
-        conn.execute(
-            "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)",
-            (username, password_hash, role),
-        )
-        conn.commit()
-
-
-def update_user_password(username: str, new_password: str) -> None:
-    new_password_hash = hash_password(new_password)
-    with get_db_connection() as conn:
-        conn.execute(
-            "UPDATE users SET password_hash = ? WHERE username = ?",
-            (new_password_hash, username),
-        )
-        conn.commit()
-
-
-def update_user_role(username: str, role: Literal["admin", "user"]) -> None:
-    with get_db_connection() as conn:
-        conn.execute(
-            "UPDATE users SET role = ? WHERE username = ?",
-            (role, username),
-        )
-        conn.commit()
-
-
-def ensure_bootstrap_admin() -> None:
-    """Cria admin inicial pelo .env/Render quando ainda nao ha usuarios."""
-    if is_single_auth_mode():
-        return
-    if user_count() > 0:
-        return
-    if not AUTH_USERNAME or not AUTH_PASSWORD:
-        return
-
-    try:
-        username = normalize_username(AUTH_USERNAME)
-    except ValueError:
-        return
-
-    if len(AUTH_PASSWORD) < PASSWORD_MIN_LENGTH:
-        return
-
-    create_user_record(username, AUTH_PASSWORD, "admin")
-
-
 def is_auth_enabled() -> bool:
-    """Em single usa credencial fixa; em multi usa usuarios cadastrados."""
+    """Login exigido sempre que houver login fixo (variaveis de ambiente) ou usuario cadastrado."""
     if is_single_auth_mode():
         return bool(AUTH_USERNAME and AUTH_PASSWORD)
     if has_dual_env_auth():
         return True
-    return user_count() > 0
+    return bool(usuarios.listar())
 
 
 def parse_basic_credentials(authorization_header: str | None) -> tuple[str, str] | None:
@@ -298,7 +190,8 @@ def parse_basic_credentials(authorization_header: str | None) -> tuple[str, str]
     return username, password
 
 
-def authenticate_user(username_raw: str, password: str) -> AuthUser | None:
+def authenticate_fixed_user(username_raw: str, password: str) -> AuthUser | None:
+    """Logins fixos das variaveis de ambiente (acesso de emergencia / migracao)."""
     if has_dual_env_auth():
         try:
             username = normalize_username(username_raw)
@@ -361,27 +254,51 @@ def authenticate_user(username_raw: str, password: str) -> AuthUser | None:
 
         return AuthUser(username=expected_username, role="admin")
 
+    return None
+
+
+def authenticate_user(username_raw: str, password: str) -> AuthUser | None:
+    """Login fixo primeiro; senao, usuario individual do banco."""
+    fixo = authenticate_fixed_user(username_raw, password)
+    if fixo:
+        return fixo
+    if is_single_auth_mode():
+        return None
     try:
         username = normalize_username(username_raw)
     except ValueError:
         return None
-
-    user = get_user(username)
-    if not user:
+    row = usuarios.autenticar(username, password)
+    if row is None:
         return None
+    return _user_from_row(row)
 
-    if not verify_password(password, user["password_hash"]):
+
+def _user_from_row(row: Any) -> AuthUser:
+    return AuthUser(username=row["login"], role=row["perfil"], nome=row["nome"], auditoria=bool(row["auditoria"]),
+                    trocar_senha=bool(row["trocar_senha"]), origem="banco", metodo=row["metodo"])
+
+
+def _is_fixed_username(username: str) -> bool:
+    nomes = {n.strip().lower() for n in (AUTH_USERNAME, AUTH_USERNAME_2, AUTH_USERNAME_3, AUTH_USERNAME_4) if n}
+    return username in nomes
+
+
+def _user_from_session(token: str) -> AuthUser | None:
+    dono = usuarios.sessao(token)
+    if dono is None:
         return None
-
-    return AuthUser(username=user["username"], role=user["role"])
+    return AuthUser(username=dono["login"], role=dono["perfil"], nome=dono["nome"], auditoria=dono["auditoria"],
+                    trocar_senha=dono["trocar_senha"], origem=dono["origem"], metodo=dono["metodo"])
 
 
 def unauthorized_response() -> Response:
-    return Response(
-        status_code=401,
-        content="Unauthorized",
-        headers={"WWW-Authenticate": 'Basic realm="CRM Campaign Planner"'},
-    )
+    # Sem "WWW-Authenticate: Basic": o navegador nao deve abrir a janelinha de login dele.
+    return Response(status_code=401, content="Unauthorized")
+
+
+# Com senha provisoria, a pessoa so consegue trocar a senha (ou sair).
+_ROTAS_DURANTE_TROCA = {"/api/me", "/api/me/password", "/api/logout"}
 
 
 @app.middleware("http")
@@ -403,17 +320,30 @@ async def basic_auth_middleware(request: Request, call_next: Any) -> Response:
     if request.url.path.startswith("/api/publico/"):
         return await call_next(request)
 
+    # O proprio login (confere a senha na rota e devolve a sessao).
+    if request.url.path in ("/api/login", "/api/login/iniciar", "/api/login/codigo"):
+        return await call_next(request)
+
     if not is_auth_enabled():
         return await call_next(request)
 
-    credentials = parse_basic_credentials(request.headers.get("Authorization"))
-    if not credentials:
-        return unauthorized_response()
+    from starlette.concurrency import run_in_threadpool
 
-    username, password = credentials
-    auth_user = authenticate_user(username, password)
+    header = request.headers.get("Authorization") or ""
+    auth_user: AuthUser | None = None
+    if header.startswith("Bearer "):
+        auth_user = await run_in_threadpool(_user_from_session, header[7:].strip())
+    else:
+        # Basic continua aceito (scripts e compatibilidade); o portal usa a sessao.
+        credentials = parse_basic_credentials(header)
+        if credentials:
+            auth_user = await run_in_threadpool(authenticate_user, *credentials)
     if not auth_user:
         return unauthorized_response()
+
+    if auth_user.trocar_senha and request.url.path not in _ROTAS_DURANTE_TROCA:
+        return Response(status_code=403, content='{"detail":"Troque a senha provisoria para continuar."}',
+                        media_type="application/json")
 
     request.state.auth_user = auth_user
     return await call_next(request)
@@ -432,143 +362,97 @@ def get_admin_user(current_user: AuthUser = Depends(get_current_user)) -> AuthUs
     return current_user
 
 
-def ensure_multi_user_mode() -> None:
-    if is_single_auth_mode():
-        raise HTTPException(
-            status_code=404,
-            detail="Gestao de usuarios desabilitada no modo de login unico",
-        )
+usuarios.iniciar()
 
 
-if not is_single_auth_mode() and not has_dual_env_auth():
-    init_user_store()
-    ensure_bootstrap_admin()
-
-class _ImmutableStaticFiles(StaticFiles):
-    """Nome do arquivo muda a cada build (hash do Vite, ex:
-    index-BR8uX5Uj.js) - dá pra cachear por muito tempo sem risco de servir
-    conteúdo desatualizado (um novo build gera um nome novo). Complementa o
-    Cache-Control: no-cache do index.html em `_serve_index_html`: o HTML
-    nunca fica em cache (sempre revalida), os assets hasheados ficam."""
-
-    def file_response(self, *args: Any, **kwargs: Any) -> Response:
-        response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        return response
-
-
-# Assets gerados pelo Vite (build React)
-app.mount(
-    "/assets",
-    _ImmutableStaticFiles(directory=str(FRONTEND_DIST_DIR / "assets"), check_dir=False),
-    name="assets",
-)
-
-GA4_PROPERTY_ID = os.getenv("GA4_PROPERTY_ID", "").strip()
-
-
-def normalize_text(text: str | None) -> str:
-    """Normaliza texto para comparacao tolerante a acentos e caixa."""
-    if not text:
-        return ""
-    normalized = unicodedata.normalize("NFKD", text)
-    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
-    return ascii_only.strip().lower()
-
-
-def get_channel_color(channel: str) -> str:
-    channel_norm = normalize_text(channel)
-    if "email" in channel_norm:
-        return "#0071E3"
-    if "whats" in channel_norm:
-        return "#25D366"
-    if "sms" in channel_norm:
-        return "#FF9F0A"
-    if "rcs" in channel_norm:
-        return "#7C3AED"
-    return "#8E8E93"
-
-
-def evento_fullcalendar(ev: dict[str, Any]) -> dict[str, Any]:
-    """Converte um evento do calendario (BigQuery) para o formato do FullCalendar."""
-    canal, direcionamento = ev["canal"], ev["direcionamento"]
-    color = get_channel_color(canal)
-    title_parts = [part for part in [canal, direcionamento] if part]
+def _me(user: AuthUser) -> dict[str, Any]:
+    permissoes = []
+    # Auditoria: permissao marcada no cadastro (o login fixo crmiplaceadm segue com acesso).
+    if user.auditoria or user.username == "crmiplaceadm":
+        permissoes.append("auditoria")
     return {
-        "id": ev["id"],
-        "title": " - ".join(title_parts) if title_parts else (ev["campanha"] or "Campanha sem titulo"),
-        "start": ev["data"],
-        "allDay": True,
-        "backgroundColor": color,
-        "borderColor": color,
-        "extendedProps": {
-            "canal": canal,
-            "direcionamento": direcionamento,
-            "status": ev["status"],
-            "titulo_original": ev["campanha"],
-            "produto": ev["produto"],
-            "observacao": ev["observacao"],
-            "horario": ev["horario"],
-            "publico": ev["publico"],
-            "emarsys": ev["emarsys"],
-            "data_original": "/".join(reversed(ev["data"].split("-"))),
-            "_row": ev["id"],
-        },
+        "username": user.username,
+        "role": user.role,
+        "nome": user.nome or user.username,
+        "permissoes": permissoes,
+        "trocar_senha": user.trocar_senha,
+        "login_individual": user.origem == "banco",
+        "metodo": user.metodo,
     }
 
 
-def _serve_index_html(index_file: Path) -> FileResponse:
-    """index.html referencia os arquivos hasheados do build (ex:
-    index-BR8uX5Uj.js) - se o navegador guardar essa pagina em cache sem
-    revalidar, ele fica preso na versao antiga do JS mesmo depois de um
-    deploy novo (bug real: usuario fechou/abriu o navegador, logou, e o
-    botao de uma feature nova so apareceu depois de dar refresh manual -
-    FileResponse nao seta Cache-Control, e o navegador usa heuristica
-    propria pra decidir se reaproveita a copia antiga sem perguntar pro
-    servidor). Cache-Control: no-cache forca revalidacao (If-None-Match/
-    If-Modified-Since) a cada carregamento - ainda pode devolver 304 (sem
-    reenviar o HTML), so nunca serve uma copia desatualizada sem checar."""
-    return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
+@app.post("/api/login")
+def login(payload: LoginPayload, request: Request) -> dict[str, Any]:
+    chave = payload.username.strip().lower()
+    if usuarios.bloqueado(chave):
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
+    user = authenticate_user(payload.username, payload.password)
+    if user is None:
+        usuarios.registra_erro(chave)
+        raise HTTPException(status_code=401, detail="Usuario ou senha incorretos.")
+    usuarios.limpa_erros(chave)
+    if user.origem == "banco":
+        token = usuarios.criar_sessao(user.username, "banco")
+    else:
+        token = usuarios.criar_sessao(user.username, "fixo", user.role)
+    return {"token": token, **_me(user)}
 
 
-def serve_frontend_file(path: str) -> FileResponse:
-    """Serve um arquivo do build React; fallback para index.html (SPA)."""
-    index_file = FRONTEND_DIST_DIR / "index.html"
-    if not index_file.exists():
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "Frontend nao encontrado (frontend/dist/index.html ausente). "
-                "No deploy da Render, configure o build para executar "
-                "'cd frontend && npm install && npm run build'."
-            ),
-        )
+@app.post("/api/login/iniciar")
+def login_iniciar(payload: LoginInicioPayload) -> dict[str, Any]:
+    """1o passo do login: diz se a pessoa entra com senha ou com codigo no Teams (e ja manda o codigo).
 
-    target = (FRONTEND_DIST_DIR / path).resolve()
+    Login inexistente responde "teams" como se tivesse enviado, para nao revelar quem existe.
+    """
+    chave = payload.username.strip().lower()
+    if usuarios.bloqueado(chave):
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
+    if _is_fixed_username(chave):
+        return {"metodo": "senha"}
+    row = usuarios.buscar(chave)
+    if row is not None and row["ativo"] and row["metodo"] == "senha":
+        return {"metodo": "senha"}
+    if not usuarios.teams_configurado():
+        raise HTTPException(status_code=503, detail="Login por codigo no Teams ainda nao configurado. Fale com o admin.")
+    usuarios.pedir_codigo(chave)
+    return {"metodo": "teams", "minutos": usuarios.CODIGO_MINUTOS}
 
-    # Bloqueia path traversal para fora da pasta dist
-    if FRONTEND_DIST_DIR.resolve() not in target.parents and target != FRONTEND_DIST_DIR.resolve():
-        return _serve_index_html(index_file)
 
-    if target == index_file.resolve():
-        return _serve_index_html(index_file)
+@app.post("/api/login/codigo")
+def login_codigo(payload: LoginCodigoPayload) -> dict[str, Any]:
+    chave = payload.username.strip().lower()
+    if usuarios.bloqueado(chave):
+        raise HTTPException(status_code=429, detail="Muitas tentativas. Aguarde 10 minutos e tente de novo.")
+    if not usuarios.conferir_codigo(chave, payload.codigo):
+        usuarios.registra_erro(chave)
+        raise HTTPException(status_code=401, detail="Codigo incorreto ou vencido. Peca um novo codigo.")
+    row = usuarios.buscar(chave)
+    if row is None or not row["ativo"] or row["metodo"] != "teams":
+        raise HTTPException(status_code=401, detail="Codigo incorreto ou vencido. Peca um novo codigo.")
+    usuarios.limpa_erros(chave)
+    user = _user_from_row(row)
+    return {"token": usuarios.criar_sessao(user.username, "banco"), **_me(user)}
 
-    if target.is_file():
-        return FileResponse(str(target))
 
-    return _serve_index_html(index_file)
+@app.post("/api/logout")
+def logout(request: Request) -> dict[str, bool]:
+    header = request.headers.get("Authorization") or ""
+    if header.startswith("Bearer "):
+        usuarios.encerrar_sessao(header[7:].strip())
+    return {"ok": True}
 
 
 @app.get("/api/me")
-def get_me(current_user: AuthUser = Depends(get_current_user)) -> dict[str, str]:
-    return {"username": current_user.username, "role": current_user.role}
+def get_me(current_user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+    return _me(current_user)
 
 
 @app.get("/api/auth-config")
 def get_auth_config(current_user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
     return {
         "auth_mode": "single" if is_single_auth_mode() else "multi",
-        "user_management_enabled": not is_single_auth_mode(),
+        # A gestao de usuarios agora fica na aba Adm ("Usuarios"); a tela antiga em Campanhas saiu.
+        "user_management_enabled": False,
         "current_user": {"username": current_user.username, "role": current_user.role},
     }
 
@@ -595,121 +479,24 @@ def update_viewer_tabs(
 
 @app.patch("/api/me/password")
 def update_my_password(
-    payload: UpdatePasswordPayload, current_user: AuthUser = Depends(get_current_user)
+    payload: UpdatePasswordPayload, request: Request, current_user: AuthUser = Depends(get_current_user)
 ) -> dict[str, str]:
-    if is_single_auth_mode():
-        raise HTTPException(
-            status_code=400,
-            detail="Troca de senha via app desabilitada no modo de login unico",
-        )
-
-    user = get_user(current_user.username)
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario nao encontrado")
-
-    if not verify_password(payload.current_password, user["password_hash"]):
-        raise HTTPException(status_code=400, detail="Senha atual incorreta")
-
-    new_password = payload.new_password.strip()
-    if len(new_password) < PASSWORD_MIN_LENGTH:
-        raise HTTPException(status_code=422, detail=f"Senha deve ter ao menos {PASSWORD_MIN_LENGTH} caracteres")
-
-    if verify_password(new_password, user["password_hash"]):
-        raise HTTPException(status_code=400, detail="A nova senha deve ser diferente da senha atual")
-
-    update_user_password(current_user.username, new_password)
+    if current_user.origem != "banco":
+        raise HTTPException(status_code=400, detail="Login compartilhado: a senha e trocada no Render, nao aqui.")
+    if current_user.metodo != "senha":
+        raise HTTPException(status_code=400, detail="Seu login e por codigo no Teams; nao ha senha para trocar.")
+    row = usuarios.autenticar(current_user.username, payload.current_password)
+    if row is None:
+        raise HTTPException(status_code=400, detail="Senha atual incorreta.")
+    nova = payload.new_password
+    erro = usuarios.valida_senha_nova(nova)
+    if erro:
+        raise HTTPException(status_code=422, detail=erro)
+    if nova == payload.current_password:
+        raise HTTPException(status_code=400, detail="A nova senha deve ser diferente da atual.")
+    header = request.headers.get("Authorization") or ""
+    usuarios.trocar_senha(current_user.username, nova, header[7:].strip() if header.startswith("Bearer ") else None)
     return {"username": current_user.username}
-
-
-@app.get("/api/users")
-def list_users(_: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
-    ensure_multi_user_mode()
-    with get_db_connection() as conn:
-        rows = conn.execute(
-            "SELECT username, role, created_at FROM users ORDER BY role DESC, username ASC"
-        ).fetchall()
-
-    users = [
-        {"username": row["username"], "role": row["role"], "created_at": row["created_at"]} for row in rows
-    ]
-    return {"users": users, "total": len(users)}
-
-
-@app.post("/api/users", status_code=201)
-def create_user(payload: UserCreatePayload, _: AuthUser = Depends(get_admin_user)) -> dict[str, str]:
-    ensure_multi_user_mode()
-    try:
-        username = normalize_username(payload.username)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    password = payload.password.strip()
-    if len(password) < PASSWORD_MIN_LENGTH:
-        raise HTTPException(status_code=422, detail=f"Senha deve ter ao menos {PASSWORD_MIN_LENGTH} caracteres")
-
-    if get_user(username):
-        raise HTTPException(status_code=409, detail="Usuario ja existe")
-
-    try:
-        create_user_record(username, password, payload.role)
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(status_code=409, detail="Usuario ja existe") from exc
-
-    return {"username": username, "role": payload.role}
-
-
-@app.patch("/api/users/{username}/role")
-def update_role(
-    username: str, payload: UpdateRolePayload, current_admin: AuthUser = Depends(get_admin_user)
-) -> dict[str, str]:
-    ensure_multi_user_mode()
-    try:
-        target_username = normalize_username(username)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if target_username == current_admin.username:
-        raise HTTPException(status_code=400, detail="Nao e permitido alterar o proprio perfil")
-
-    user = get_user(target_username)
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario nao encontrado")
-
-    new_role = payload.role
-    current_role = user["role"]
-    if current_role == new_role:
-        return {"username": target_username, "role": new_role}
-
-    if current_role == "admin" and new_role == "user" and admin_count() <= 1:
-        raise HTTPException(status_code=400, detail="Nao e permitido rebaixar o ultimo administrador")
-
-    update_user_role(target_username, new_role)
-    return {"username": target_username, "role": new_role}
-
-
-@app.delete("/api/users/{username}")
-def delete_user(username: str, current_admin: AuthUser = Depends(get_admin_user)) -> dict[str, str]:
-    ensure_multi_user_mode()
-    try:
-        target_username = normalize_username(username)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    if target_username == current_admin.username:
-        raise HTTPException(status_code=400, detail="Nao e permitido remover o proprio usuario")
-
-    user = get_user(target_username)
-    if not user:
-        raise HTTPException(status_code=404, detail="Usuario nao encontrado")
-
-    if user["role"] == "admin" and admin_count() <= 1:
-        raise HTTPException(status_code=400, detail="Nao e permitido remover o ultimo administrador")
-
-    with get_db_connection() as conn:
-        conn.execute("DELETE FROM users WHERE username = ?", (target_username,))
-        conn.commit()
-
-    return {"username": target_username}
 
 
 class EventWrite(BaseModel):
