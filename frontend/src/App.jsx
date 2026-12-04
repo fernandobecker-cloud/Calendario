@@ -4187,11 +4187,23 @@ export default function App({ mode = 'campanhas' }) {
   )
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-5 px-4 py-6 md:px-6 lg:px-8">
+    <main className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-5 px-3 py-4 sm:px-4 md:px-6 md:py-6 lg:px-8">
       <div className="grid gap-4 md:grid-cols-[260px_1fr]">
         <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-3 shadow-soft">
           <p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Ferramentas CRM</p>
-          <nav className="space-y-1">
+          {/* Celular: lista suspensa no lugar do menu lateral */}
+          <select
+            value={activeView}
+            onChange={(e) => setActiveView(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 md:hidden"
+          >
+            {menuItems.map((item) => (
+              <option key={item.key} value={item.key} disabled={item.disabled}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+          <nav className="hidden space-y-1 md:block">
             {menuItems.map((item) => (
               <button
                 key={item.key}
@@ -4210,7 +4222,7 @@ export default function App({ mode = 'campanhas' }) {
           </nav>
         </aside>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {activeView === 'calendar' && renderCalendarView()}
           {activeView === 'open-data' && renderOpenDataView()}
           {activeView === 'automation-results' && renderAutomationResultsView()}

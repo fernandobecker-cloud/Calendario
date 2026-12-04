@@ -254,18 +254,19 @@ export default function ResultadoGeralPage({ currentRole }) {
   }, [activeView, startDate, endDate, canalAtribuida])
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 lg:px-8">
-      <h1 className="mb-6 text-xl font-bold text-slate-900">Resultado Geral</h1>
+    <div className="mx-auto max-w-7xl px-3 py-4 sm:px-4 md:px-6 md:py-8 lg:px-8">
+      <h1 className="mb-4 text-xl font-bold text-slate-900 md:mb-6">Resultado Geral</h1>
 
-      <div className="flex gap-6">
+      {/* No celular o menu lateral vira abas acima do conteúdo */}
+      <div className="flex flex-col gap-4 md:flex-row md:gap-6">
         {/* Sidebar */}
-        <aside className="w-52 shrink-0">
-          <nav className="flex flex-col gap-1">
+        <aside className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 md:w-52 md:shrink-0 md:overflow-visible">
+          <nav className="flex gap-1 md:flex-col">
             {VIEWS.filter((v) => !v.adminOnly || currentRole === 'admin').map((v) => (
               <button
                 key={v.key}
                 onClick={() => setActiveView(v.key)}
-                className={`rounded-lg px-4 py-2.5 text-left text-sm font-semibold transition ${
+                className={`shrink-0 whitespace-nowrap rounded-lg px-4 py-2.5 text-left text-sm font-semibold transition md:whitespace-normal ${
                   activeView === v.key
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-700 hover:bg-slate-100'
@@ -280,24 +281,24 @@ export default function ResultadoGeralPage({ currentRole }) {
         {/* Conteúdo */}
         <main className="min-w-0 flex-1">
           {/* Filtro de datas */}
-          <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
+          <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-soft md:p-5">
             <div className="flex flex-wrap items-end gap-4">
-              <label className="flex flex-col gap-1 text-sm text-slate-600">
+              <label className="flex min-w-[130px] flex-1 flex-col gap-1 text-sm text-slate-600 sm:flex-none">
                 Data inicial
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </label>
-              <label className="flex flex-col gap-1 text-sm text-slate-600">
+              <label className="flex min-w-[130px] flex-1 flex-col gap-1 text-sm text-slate-600 sm:flex-none">
                 Data final
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </label>
               {activeView === 'atribuida' && (
@@ -327,7 +328,7 @@ export default function ResultadoGeralPage({ currentRole }) {
               <button
                 onClick={handleAtualizar}
                 disabled={loading}
-                className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50"
+                className="w-full rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50 sm:w-auto"
               >
                 {loading ? 'Carregando...' : 'Atualizar'}
               </button>

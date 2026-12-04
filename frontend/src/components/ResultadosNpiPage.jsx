@@ -1053,8 +1053,8 @@ export default function ResultadosNpiPage({ currentRole }) {
   const totalAtribuidoGeral = periodos.reduce((s, p) => s + totalAtribuidoPeriodo(p.id), 0)
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 md:px-6 lg:px-8">
-      <section className="mb-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-500 p-6 text-white shadow-soft md:p-8">
+    <div className="mx-auto max-w-7xl px-3 py-4 sm:px-4 md:px-6 md:py-8 lg:px-8">
+      <section className="mb-6 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-500 p-5 text-white shadow-soft md:p-8">
         <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Resultados NPI</h1>
         <p className="mt-2 text-sm text-indigo-100 md:text-base">
           Receita por canal dos disparos de cada período, com vendas em até 7 dias depois do disparo (mesmo que caiam no mês seguinte).
@@ -1065,10 +1065,10 @@ export default function ResultadosNpiPage({ currentRole }) {
 
       {isAdmin && dados?.storage === 'sheets' && <MigrarBigQuery />}
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-soft md:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Receita por canal e período</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {isAdmin && !mostrarNovoPeriodo && (
               <button
                 onClick={() => setMostrarNovoPeriodo(true)}
