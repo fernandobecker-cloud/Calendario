@@ -127,18 +127,42 @@ function CartaoContato({ resultado }) {
   else if (optin?.disponivel && optin.valor === '2') textoOptin = 'Não (opt-out) — não recebe e-mails'
   else if (optin?.disponivel) textoOptin = `Valor não mapeado: ${optin.valor ?? '-'}`
 
+  const optout = optin?.disponivel && optin.valor === '2'
+
   return (
-    <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
+    <section
+      className={`mb-6 rounded-2xl border p-5 shadow-soft md:p-6 ${optout ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-white'}`}
+    >
       <dl className="grid gap-4 md:grid-cols-2">
         <div>
-          <dt className="text-xs uppercase tracking-wide text-slate-400">E-mail cadastrado</dt>
+          <dt className={`text-xs uppercase tracking-wide ${optout ? 'text-rose-400' : 'text-slate-400'}`}>E-mail cadastrado</dt>
           <dd className="text-sm text-slate-800">{email?.valor || (email?.erro ? 'Não foi possível consultar' : '-')}</dd>
         </div>
         <div>
-          <dt className="text-xs uppercase tracking-wide text-slate-400">Opt-in de e-mail</dt>
-          <dd className={`text-sm ${optin?.valor === '2' ? 'font-semibold text-rose-700' : 'text-slate-800'}`}>{textoOptin}</dd>
+          <dt className={`text-xs uppercase tracking-wide ${optout ? 'text-rose-400' : 'text-slate-400'}`}>Opt-in de e-mail</dt>
+          <dd className={`text-sm ${optout ? 'font-semibold text-rose-700' : 'text-slate-800'}`}>{textoOptin}</dd>
         </div>
       </dl>
+      {optout && (
+        <div className="mt-4 rounded-lg border border-rose-200 bg-white px-4 py-3 text-sm text-rose-800">
+          <p className="font-semibold">Cliente com opt-out: não recebe o e-mail com o cupom.</p>
+          <p className="mt-1">Oriente o cliente a:</p>
+          <ol className="mt-1 list-decimal space-y-0.5 pl-5">
+            <li>Entrar no site da iPlace e alterar a preferência de e-mail para receber comunicações (opt-in).</li>
+            <li>
+              Refazer o cadastro na página do cupom:{' '}
+              <a
+                href="https://www.iplace.com.br/cupom-primeira-compra"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold underline"
+              >
+                iplace.com.br/cupom-primeira-compra
+              </a>
+            </li>
+          </ol>
+        </div>
+      )}
     </section>
   )
 }
@@ -212,8 +236,8 @@ export default function SacDemaisDisparos({ onVoltar }) {
 
       {resultado && resultado.contato_encontrado && (
         <>
-          <CartaoCupom resultado={resultado} />
           <CartaoContato resultado={resultado} />
+          <CartaoCupom resultado={resultado} />
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
             {resultado.items.length === 0 ? (
