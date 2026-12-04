@@ -42,7 +42,7 @@ from backend.routes.cupons_voucher import router as cupons_voucher_router
 from backend.routes.relatorio_apple import router as relatorio_apple_router
 from backend.routes.agente_catalogo import router as agente_catalogo_router
 from backend.routes.filas_publico import router as filas_publico_router
-from backend.routes.usuarios import router as usuarios_router
+from backend.routes.usuarios import perfis_router, router as usuarios_router
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
@@ -55,7 +55,7 @@ AUTH_USERNAME_2 = os.getenv("AUTH_USERNAME_2", "").strip()
 AUTH_PASSWORD_2 = os.getenv("AUTH_PASSWORD_2", "").strip()
 # Terceiro login fixo via env var, role "comercial" — visibilidade de abas é restrita
 # no frontend (AppRouter.jsx) a Resultado Geral + Captação de Leads, hardcoded por role,
-# no mesmo padrão já usado para "auditoria" (restrito por username).
+# (as abas de cada perfil ficam na tabela perfis — Adm > Perfis de acesso).
 AUTH_USERNAME_3 = os.getenv("AUTH_USERNAME_3", "").strip()
 AUTH_PASSWORD_3 = os.getenv("AUTH_PASSWORD_3", "").strip()
 # Quarto login fixo via env var, role "sac" — só enxerga a aba "Últimos
@@ -79,6 +79,7 @@ app.include_router(relatorio_apple_router)
 app.include_router(agente_catalogo_router)
 app.include_router(filas_publico_router)
 app.include_router(usuarios_router)
+app.include_router(perfis_router)
 
 
 @app.on_event("startup")
@@ -125,9 +126,11 @@ class LoginCodigoPayload(BaseModel):
 
 class AuthUser(BaseModel):
     username: str
-    role: Literal["admin", "user", "comercial", "sac"]
+    role: str  # "admin" ou o id de um perfil (tabela perfis: user, comercial, sac ou criados no Adm)
     nome: str = ""
-    auditoria: bool = False
+    abas: list[str] = []
+    edita_calendario: bool = False
+    perfil_nome: str = ""
     trocar_senha: bool = False
     origem: Literal["fixo", "banco"] = "fixo"
     metodo: Literal["senha", "teams"] = "senha"
@@ -274,7 +277,7 @@ def authenticate_user(username_raw: str, password: str) -> AuthUser | None:
 
 
 def _user_from_row(row: Any) -> AuthUser:
-    return AuthUser(username=row["login"], role=row["perfil"], nome=row["nome"], auditoria=bool(row["auditoria"]),
+    return AuthUser(username=row["login"], role=row["perfil"], nome=row["nome"],
                     trocar_senha=bool(row["trocar_senha"]), origem="banco", metodo=row["metodo"])
 
 
@@ -287,8 +290,45 @@ def _user_from_session(token: str) -> AuthUser | None:
     dono = usuarios.sessao(token)
     if dono is None:
         return None
-    return AuthUser(username=dono["login"], role=dono["perfil"], nome=dono["nome"], auditoria=dono["auditoria"],
+    return AuthUser(username=dono["login"], role=dono["perfil"], nome=dono["nome"],
                     trocar_senha=dono["trocar_senha"], origem=dono["origem"], metodo=dono["metodo"])
+
+
+def _com_perfil(user: AuthUser) -> AuthUser:
+    """Preenche abas / edicao do calendario a partir do perfil (admin ve e edita tudo)."""
+    if user.role == "admin":
+        user.abas = [k for k, _ in usuarios.ABAS]
+        user.edita_calendario = True
+        user.perfil_nome = "Admin"
+        return user
+    perfil = usuarios.buscar_perfil(user.role)
+    user.abas = perfil["abas"] if perfil else []
+    user.edita_calendario = bool(perfil and perfil["edita_calendario"])
+    user.perfil_nome = perfil["nome"] if perfil else ""
+    return user
+
+
+# Dados de cada aba: quem nao e admin so acessa se o perfil liberar a aba.
+# (A ordem importa: o primeiro prefixo que bater decide.)
+_ROTAS_POR_ABA: tuple[tuple[str, str], ...] = (
+    ("/api/open-data/emarsys/ultimos-disparos", "sac-disparos"),
+    ("/api/open-data/comercial/garantia-estendida", "sac-disparos"),
+    ("/api/open-data/npi", "resultados-npi"),
+    ("/api/relatorio-apple", "resultados-npi"),
+    ("/api/projects", "projetos"),
+    ("/api/tasks", "projetos"),
+    ("/api/events", "calendario"),
+    ("/api/open-data/campanha-detalhe", "calendario"),
+    ("/api/ga4/", "resultado-geral"),
+    ("/api/open-data/emarsys/", "resultado-geral"),
+)
+
+
+def _aba_da_rota(path: str) -> str | None:
+    for prefixo, aba in _ROTAS_POR_ABA:
+        if path.startswith(prefixo):
+            return aba
+    return None
 
 
 def unauthorized_response() -> Response:
@@ -344,6 +384,12 @@ async def basic_auth_middleware(request: Request, call_next: Any) -> Response:
         return Response(status_code=403, content='{"detail":"Troque a senha provisoria para continuar."}',
                         media_type="application/json")
 
+    auth_user = await run_in_threadpool(_com_perfil, auth_user)
+    aba = _aba_da_rota(request.url.path)
+    if aba and auth_user.role != "admin" and aba not in auth_user.abas:
+        return Response(status_code=403, content='{"detail":"Seu perfil nao tem acesso a esta aba."}',
+                        media_type="application/json")
+
     request.state.auth_user = auth_user
     return await call_next(request)
 
@@ -358,6 +404,13 @@ def get_current_user(request: Request) -> AuthUser:
 def get_admin_user(current_user: AuthUser = Depends(get_current_user)) -> AuthUser:
     if current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Apenas administradores podem executar esta acao")
+    return current_user
+
+
+def get_calendar_editor(current_user: AuthUser = Depends(get_current_user)) -> AuthUser:
+    """Admin ou perfil com "pode editar o calendario"."""
+    if not current_user.edita_calendario:
+        raise HTTPException(status_code=403, detail="Seu perfil nao pode editar o calendario")
     return current_user
 
 
@@ -481,15 +534,14 @@ usuarios.iniciar()
 
 
 def _me(user: AuthUser) -> dict[str, Any]:
-    permissoes = []
-    # Auditoria: permissao marcada no cadastro (o login fixo crmiplaceadm segue com acesso).
-    if user.auditoria or user.username == "crmiplaceadm":
-        permissoes.append("auditoria")
+    user = _com_perfil(user)
     return {
         "username": user.username,
         "role": user.role,
         "nome": user.nome or user.username,
-        "permissoes": permissoes,
+        "perfil_nome": user.perfil_nome,
+        "abas": user.abas,
+        "edita_calendario": user.edita_calendario,
         "trocar_senha": user.trocar_senha,
         "login_individual": user.origem == "banco",
         "metodo": user.metodo,
@@ -568,28 +620,9 @@ def get_auth_config(current_user: AuthUser = Depends(get_current_user)) -> dict[
         "auth_mode": "single" if is_single_auth_mode() else "multi",
         # A gestao de usuarios agora fica na aba Adm ("Usuarios"); a tela antiga em Campanhas saiu.
         "user_management_enabled": False,
-        "current_user": {"username": current_user.username, "role": current_user.role},
+        "current_user": {"username": current_user.username, "role": current_user.role,
+                         "edita_calendario": current_user.edita_calendario},
     }
-
-
-_VIEWER_TABS_KEYS = ["resultado-geral", "campanhas", "projetos", "auditoria"]
-_viewer_tabs: dict[str, bool] = {tab: True for tab in _VIEWER_TABS_KEYS}
-
-
-@app.get("/api/config/viewer-tabs")
-def get_viewer_tabs(_: AuthUser = Depends(get_current_user)) -> dict[str, bool]:
-    return dict(_viewer_tabs)
-
-
-@app.put("/api/config/viewer-tabs")
-def update_viewer_tabs(
-    tabs: dict[str, bool] = Body(...),
-    _: AuthUser = Depends(get_admin_user),
-) -> dict[str, bool]:
-    for key in _VIEWER_TABS_KEYS:
-        if key in tabs:
-            _viewer_tabs[key] = bool(tabs[key])
-    return dict(_viewer_tabs)
 
 
 @app.patch("/api/me/password")
@@ -643,7 +676,7 @@ def get_events() -> dict[str, Any]:
 
 
 @app.post("/api/events")
-def create_event(ev: EventWrite, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
+def create_event(ev: EventWrite, user: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     try:
         (novo_id,) = calendario.incluir([ev.model_dump()], user.username)
     except Exception as exc:
@@ -652,7 +685,7 @@ def create_event(ev: EventWrite, user: AuthUser = Depends(get_admin_user)) -> di
 
 
 @app.put("/api/events/{event_id}")
-def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
+def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     try:
         calendario.atualizar(event_id, ev.model_dump(), user.username)
     except Exception as exc:
@@ -665,7 +698,7 @@ async def importar_eventos_previa(
     request: Request,
     arquivo: str = Query("planejamento.csv", max_length=200),
     ano: int | None = Query(default=None, ge=2020, le=2100),
-    _admin: AuthUser = Depends(get_admin_user),
+    _editor: AuthUser = Depends(get_calendar_editor),
 ) -> dict[str, Any]:
     """Le a planilha de planejamento e devolve os eventos, marcando os que ja estao no calendario."""
     from starlette.concurrency import run_in_threadpool
@@ -694,7 +727,7 @@ class EventImport(BaseModel):
 
 
 @app.post("/api/events/importar")
-def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
+def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     if not dados.eventos:
         raise HTTPException(status_code=400, detail="Nenhum evento para importar")
     try:
@@ -705,7 +738,7 @@ def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_admin_user
 
 
 @app.delete("/api/events/{event_id}")
-def delete_event(event_id: str, _admin: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
+def delete_event(event_id: str, _editor: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     try:
         calendario.excluir(event_id)
     except Exception as exc:

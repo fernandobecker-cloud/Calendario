@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -34,8 +35,20 @@ log = logging.getLogger(__name__)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
-PERFIS = ("admin", "user", "comercial", "sac")
-PERMISSOES = ("auditoria",)
+# Abas que um perfil pode liberar (as do admin — Adm, Emarsys etc. — ficam só para admin).
+ABAS = (
+    ("resultado-geral", "Resultado Geral"),
+    ("resultados-npi", "Resultados NPI"),
+    ("sac-disparos", "Últimos Disparos (SAC)"),
+    ("calendario", "Calendário"),
+    ("projetos", "Projetos"),
+)
+# Perfis que já existiam fixos no código; viram perfis editáveis com as mesmas abas de antes.
+_PERFIS_INICIAIS = (
+    ("user", "Usuário", ["resultado-geral", "resultados-npi", "calendario", "projetos"]),
+    ("comercial", "Comercial", ["resultado-geral", "resultados-npi"]),
+    ("sac", "SAC", ["sac-disparos"]),
+)
 SENHA_MIN = 8
 SESSAO_HORAS = 12
 METODOS = ("teams", "senha")
@@ -85,7 +98,7 @@ def iniciar() -> None:
                 login TEXT PRIMARY KEY,
                 nome TEXT NOT NULL,
                 email TEXT NOT NULL DEFAULT '',
-                perfil TEXT NOT NULL CHECK (perfil IN ('admin', 'user', 'comercial', 'sac')),
+                perfil TEXT NOT NULL,
                 auditoria INTEGER NOT NULL DEFAULT 0,
                 ativo INTEGER NOT NULL DEFAULT 1,
                 senha_hash TEXT NOT NULL,
@@ -113,8 +126,38 @@ def iniciar() -> None:
                 expira_em TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_sessoes_login ON sessoes (login);
+            CREATE TABLE IF NOT EXISTS perfis (
+                id TEXT PRIMARY KEY,
+                nome TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                abas TEXT NOT NULL DEFAULT '[]',
+                edita_calendario INTEGER NOT NULL DEFAULT 0,
+                criado_em TEXT NOT NULL
+            );
             """
         )
+        _migrar_usuarios_sem_check(conn)
+        for pid, nome, abas in _PERFIS_INICIAIS:
+            conn.execute(
+                "INSERT OR IGNORE INTO perfis (id, nome, abas, edita_calendario, criado_em) VALUES (?, ?, ?, 0, ?)",
+                (pid, nome, json.dumps(abas), _iso(_agora())),
+            )
+
+
+def _migrar_usuarios_sem_check(conn: sqlite3.Connection) -> None:
+    """A 1a versão da tabela usuarios limitava o perfil a 4 valores (CHECK); perfis agora são livres."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'").fetchone()
+    if not row or "CHECK (perfil IN" not in row[0]:
+        return
+    novo_sql = re.sub(r"perfil TEXT NOT NULL CHECK \(perfil IN \([^)]*\)\)", "perfil TEXT NOT NULL", row[0])
+    novo_sql = novo_sql.replace("CREATE TABLE usuarios", "CREATE TABLE usuarios_novo", 1)
+    colunas = ", ".join(r[1] for r in conn.execute("PRAGMA table_info(usuarios)").fetchall())
+    conn.commit()
+    conn.execute("BEGIN")
+    conn.execute(novo_sql)
+    conn.execute(f"INSERT INTO usuarios_novo ({colunas}) SELECT {colunas} FROM usuarios")
+    conn.execute("DROP TABLE usuarios")
+    conn.execute("ALTER TABLE usuarios_novo RENAME TO usuarios")
+    conn.execute("COMMIT")
 
 
 # ---------------------------------------------------------------- senha ----
@@ -438,3 +481,64 @@ def enviar_boas_vindas(login: str) -> str | None:
          "Não há senha."],
         botao=("Abrir o portal", url_portal()),
     )
+
+
+# --------------------------------------------------------------- perfis ----
+
+def _perfil_publico(row: sqlite3.Row) -> dict[str, Any]:
+    return {"id": row["id"], "nome": row["nome"], "abas": json.loads(row["abas"] or "[]"),
+            "edita_calendario": bool(row["edita_calendario"])}
+
+
+def listar_perfis() -> list[dict[str, Any]]:
+    with _conexao() as conn:
+        rows = conn.execute("SELECT * FROM perfis ORDER BY nome COLLATE NOCASE").fetchall()
+        contagem = dict(conn.execute(
+            "SELECT perfil, COUNT(*) FROM usuarios WHERE ativo = 1 GROUP BY perfil").fetchall())
+    return [{**_perfil_publico(r), "usuarios": int(contagem.get(r["id"], 0))} for r in rows]
+
+
+def buscar_perfil(perfil_id: str) -> dict[str, Any] | None:
+    with _conexao() as conn:
+        row = conn.execute("SELECT * FROM perfis WHERE id = ?", (perfil_id,)).fetchone()
+    return _perfil_publico(row) if row else None
+
+
+def _limpa_abas(abas: list[str]) -> list[str]:
+    return [k for k, _ in ABAS if k in set(abas)]  # na ordem do menu, só as válidas
+
+
+def criar_perfil(nome: str, abas: list[str], edita_calendario: bool) -> str:
+    pid = "p_" + secrets.token_hex(4)
+    with _conexao() as conn:
+        conn.execute(
+            "INSERT INTO perfis (id, nome, abas, edita_calendario, criado_em) VALUES (?, ?, ?, ?, ?)",
+            (pid, nome, json.dumps(_limpa_abas(abas)), int(edita_calendario), _iso(_agora())),
+        )
+    return pid
+
+
+def atualizar_perfil(perfil_id: str, nome: str | None, abas: list[str] | None, edita_calendario: bool | None) -> None:
+    sets: dict[str, Any] = {}
+    if nome is not None:
+        sets["nome"] = nome
+    if abas is not None:
+        sets["abas"] = json.dumps(_limpa_abas(abas))
+    if edita_calendario is not None:
+        sets["edita_calendario"] = int(edita_calendario)
+    if not sets:
+        return
+    with _conexao() as conn:
+        conn.execute(f"UPDATE perfis SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                     (*sets.values(), perfil_id))
+
+
+def usuarios_no_perfil(perfil_id: str) -> list[str]:
+    with _conexao() as conn:
+        rows = conn.execute("SELECT nome FROM usuarios WHERE perfil = ? ORDER BY nome", (perfil_id,)).fetchall()
+    return [r["nome"] for r in rows]
+
+
+def excluir_perfil(perfil_id: str) -> None:
+    with _conexao() as conn:
+        conn.execute("DELETE FROM perfis WHERE id = ?", (perfil_id,))

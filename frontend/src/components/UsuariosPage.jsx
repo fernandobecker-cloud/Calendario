@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { extrairDetalheErro, formatarData } from './sacUtils'
 
-const PERFIS = [
-  { valor: 'admin', rotulo: 'Admin', descricao: 'Tudo, inclusive editar o calendário e a aba Adm' },
-  { valor: 'user', rotulo: 'Usuário', descricao: 'Abas liberadas em Permissões; calendário só leitura' },
-  { valor: 'comercial', rotulo: 'Comercial', descricao: 'Resultado Geral e Resultados NPI' },
-  { valor: 'sac', rotulo: 'SAC', descricao: 'Só Últimos Disparos (SAC)' },
-]
-const rotuloPerfil = (v) => PERFIS.find((p) => p.valor === v)?.rotulo || v
 
 async function chamar(url, opcoes = {}) {
   const res = await fetch(url, {
@@ -70,7 +63,7 @@ export default function UsuariosPage() {
   const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [senhaGerada, setSenhaGerada] = useState(null)
-  const FORM_VAZIO = { nome: '', login: '', email: '', perfil: 'user', auditoria: false, metodo: 'teams' }
+  const FORM_VAZIO = { nome: '', login: '', email: '', perfil: 'user', metodo: 'teams' }
   const [form, setForm] = useState(FORM_VAZIO)
   const [emailTeste, setEmailTeste] = useState('')
   const [testeTeams, setTesteTeams] = useState(null) // { ok, msg }
@@ -177,6 +170,7 @@ export default function UsuariosPage() {
     alterar(u, { ativo: false })
   }
 
+  const perfis = dados?.perfis || [{ id: 'admin', nome: 'Admin' }]
   const itens = (dados?.itens || []).filter((u) => mostrarInativos || u.ativo)
   const inativos = (dados?.itens || []).filter((u) => !u.ativo).length
   const campo = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900'
@@ -225,13 +219,9 @@ export default function UsuariosPage() {
             Perfil
             <select value={form.perfil} className={campo}
               onChange={(e) => setForm((f) => ({ ...f, perfil: e.target.value }))}>
-              {PERFIS.map((p) => <option key={p.valor} value={p.valor}>{p.rotulo} — {p.descricao}</option>)}
+              {perfis.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
             </select>
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-700 md:self-end md:pb-2">
-            <input type="checkbox" checked={form.auditoria}
-              onChange={(e) => setForm((f) => ({ ...f, auditoria: e.target.checked }))} />
-            Acesso à aba Auditoria
+            <span className="text-xs text-slate-400">As abas de cada perfil são definidas em Adm → Perfis de acesso.</span>
           </label>
           <div className="md:col-span-2">
             <button type="submit" disabled={salvando}
@@ -299,13 +289,9 @@ export default function UsuariosPage() {
                   <select value={u.perfil} disabled={!u.ativo || ocupado === u.login}
                     onChange={(e) => alterar(u, { perfil: e.target.value })}
                     className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
-                    {PERFIS.map((p) => <option key={p.valor} value={p.valor}>{rotuloPerfil(p.valor)}</option>)}
+                    {perfis.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                    {!perfis.some((p) => p.id === u.perfil) && <option value={u.perfil}>(perfil excluído)</option>}
                   </select>
-                  <label className="flex items-center gap-1 text-xs text-slate-600">
-                    <input type="checkbox" checked={u.auditoria} disabled={!u.ativo || ocupado === u.login}
-                      onChange={(e) => alterar(u, { auditoria: e.target.checked })} />
-                    Auditoria
-                  </label>
                   {u.ativo ? (
                     <>
                       {u.metodo === 'senha' ? (

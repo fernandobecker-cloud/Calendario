@@ -8,6 +8,7 @@ import PerfilClientePage from './components/PerfilClientePage'
 import CargaVendasPage from './components/CargaVendasPage'
 import CuponsVoucherPage from './components/CuponsVoucherPage'
 import UsuariosPage from './components/UsuariosPage'
+import PerfisPage from './components/PerfisPage'
 import { ImportarPlanejamento, ResultadoEmarsys } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
@@ -66,19 +67,11 @@ const ADM_MENU_ITEMS = [
   { key: 'campanha-detalhe', label: 'Apuracao de Campanhas' },
   { key: 'perfil-cliente', label: 'Perfil do Cliente' },
   { key: 'apple-lover', label: 'Apple Lover' },
-  { key: 'permissoes', label: 'Permissoes de Acesso' },
+  { key: 'perfis', label: 'Perfis de acesso' },
   { key: 'cupom', label: 'Consulta por Cupom' },
   { key: 'cupons-voucher', label: 'Cupons (vouchers)' },
   { key: 'acessorios', label: 'Acessórios' },
   { key: 'sms-clientes', label: 'Base SMS' },
-]
-
-const TAB_PERMISSION_OPTIONS = [
-  { key: 'resultado-geral', label: 'Resultado Geral' },
-  { key: 'captacao-leads', label: 'Captação de Leads' },
-  { key: 'campanhas', label: 'Campanhas' },
-  { key: 'projetos', label: 'Projetos' },
-  { key: 'auditoria', label: 'Auditoria' },
 ]
 
 
@@ -317,10 +310,6 @@ export default function App({ mode = 'campanhas' }) {
   const [anniversaryAutomationCouponError, setAnniversaryAutomationCouponError] = useState('')
   const [automationEmarsysRevenueItems, setAutomationEmarsysRevenueItems] = useState([])
   const [automationGa4RevenueItems, setAutomationGa4RevenueItems] = useState([])
-  const [permissoesDraft, setPermissoesDraft] = useState(null)
-  const [permissoesSaving, setPermissoesSaving] = useState(false)
-  const [permissoesError, setPermissoesError] = useState('')
-  const [permissoesSuccess, setPermissoesSuccess] = useState('')
   const [smsApuracaoNome, setSmsApuracaoNome] = useState('')
   const [smsApuracaoData, setSmsApuracaoData] = useState(null)
   const [smsApuracaoLoading, setSmsApuracaoLoading] = useState(false)
@@ -671,8 +660,9 @@ export default function App({ mode = 'campanhas' }) {
     }
   }, [activeView, userManagementEnabled])
 
-  // Só admin cria/edita/exclui campanhas e vê os briefings; os demais só consultam o calendário.
-  const isAdmin = currentUser?.role === 'admin'
+  // Admin ou perfil com "pode editar o calendário": cria/edita/exclui campanhas e vê os briefings;
+  // os demais só consultam o calendário.
+  const podeEditarCalendario = currentUser?.role === 'admin' || Boolean(currentUser?.edita_calendario)
 
   // No celular o calendário abre em lista (o mês fica apertado demais).
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
@@ -818,16 +808,6 @@ export default function App({ mode = 'campanhas' }) {
     }
   }, [openDataAutomationEndDate, openDataAutomationStartDate])
 
-
-  useEffect(() => {
-    if (activeView !== 'permissoes') return
-    setPermissoesError('')
-    setPermissoesSuccess('')
-    fetch('/api/config/viewer-tabs')
-      .then((r) => r.json())
-      .then((data) => setPermissoesDraft(data))
-      .catch(() => setPermissoesError('Nao foi possivel carregar as permissoes.'))
-  }, [activeView])
 
 
   const loadSmsApuracao = useCallback(async () => {
@@ -1393,7 +1373,7 @@ export default function App({ mode = 'campanhas' }) {
             <p className="mt-2 text-sm text-blue-100 md:text-base">Calendario editorial de campanhas</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {isAdmin && (
+            {podeEditarCalendario && (
               <>
                 <button
                   type="button"
@@ -1570,7 +1550,7 @@ export default function App({ mode = 'campanhas' }) {
         </div>
       </section>
 
-      {isAdmin && <BriefingsPanel events={events} onEdit={openEditForm} />}
+      {podeEditarCalendario && <BriefingsPanel events={events} onEdit={openEditForm} />}
     </>
   )
 
@@ -2276,76 +2256,6 @@ export default function App({ mode = 'campanhas' }) {
       )}
     </section>
   )
-
-  const renderPermissoesView = () => {
-    const handleSave = async () => {
-      setPermissoesSaving(true)
-      setPermissoesError('')
-      setPermissoesSuccess('')
-      try {
-        const res = await fetch('/api/config/viewer-tabs', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(permissoesDraft),
-        })
-        if (!res.ok) throw new Error('Falha ao salvar.')
-        const saved = await res.json()
-        setPermissoesDraft(saved)
-        setPermissoesSuccess('Permissoes salvas com sucesso.')
-      } catch (err) {
-        setPermissoesError(err instanceof Error ? err.message : 'Erro ao salvar.')
-      } finally {
-        setPermissoesSaving(false)
-      }
-    }
-
-    return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
-        <h1 className="text-2xl font-semibold text-slate-900">Permissoes de Acesso</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Escolha quais abas o usuario viewer (CRMIPLACE) pode acessar.
-        </p>
-
-        {permissoesError && (
-          <p className="mt-4 rounded-lg bg-rose-50 px-4 py-2 text-sm text-rose-700">{permissoesError}</p>
-        )}
-        {permissoesSuccess && (
-          <p className="mt-4 rounded-lg bg-green-50 px-4 py-2 text-sm text-green-700">{permissoesSuccess}</p>
-        )}
-
-        {permissoesDraft === null ? (
-          <p className="mt-6 text-sm text-slate-500">Carregando...</p>
-        ) : (
-          <div className="mt-6 space-y-3">
-            {TAB_PERMISSION_OPTIONS.map((tab) => (
-              <label key={tab.key} className="flex cursor-pointer items-center gap-3">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 rounded border-slate-300 accent-brand-600"
-                  checked={permissoesDraft[tab.key] !== false}
-                  onChange={(e) =>
-                    setPermissoesDraft((prev) => ({ ...prev, [tab.key]: e.target.checked }))
-                  }
-                />
-                <span className="text-sm text-slate-800">{tab.label}</span>
-              </label>
-            ))}
-
-            <div className="pt-4">
-              <button
-                type="button"
-                disabled={permissoesSaving}
-                onClick={handleSave}
-                className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-brand-700 disabled:opacity-50"
-              >
-                {permissoesSaving ? 'Salvando...' : 'Salvar permissoes'}
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-    )
-  }
 
   const renderAppleLoverView = () => {
     const d = appleLoverData
@@ -3795,7 +3705,7 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'open-data-explorer' && renderOpenDataExplorerView()}
           {activeView === 'utm' && renderUtmView()}
           {activeView === 'users' && userManagementEnabled && renderUsersView()}
-          {activeView === 'permissoes' && renderPermissoesView()}
+          {activeView === 'perfis' && <PerfisPage />}
           {activeView === 'campanha-detalhe' && renderCampanhaDetalheView()}
           {activeView === 'perfil-cliente' && <PerfilClientePage />}
           {activeView === 'carga-vendas' && <CargaVendasPage />}
@@ -3870,13 +3780,13 @@ export default function App({ mode = 'campanhas' }) {
 
             {selectedEvent.extendedProps?.emarsys ? (
               <ResultadoEmarsys campanha={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
-            ) : isAdmin && (
+            ) : podeEditarCalendario && (
               <p className="mt-4 text-xs text-slate-400">
                 Para ver os resultados aqui, clique em Editar e preencha "Campanha Emarsys" (nome ou ID).
               </p>
             )}
 
-            {isAdmin && selectedEvent.extendedProps?._row && (
+            {podeEditarCalendario && selectedEvent.extendedProps?._row && (
               <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="button"

@@ -4,7 +4,6 @@ import App from './App'
 import { clearCredentials, isStoredAuthenticated, logoutServer } from './auth'
 import GanttPage from './components/gantt/GanttPage'
 import ResultadoGeralPage from './components/ResultadoGeralPage'
-import AuditoriaPage from './components/AuditoriaPage'
 import AdmPage from './components/AdmPage'
 import EmarsysPage from './components/EmarsysPage'
 import ResultadosNpiPage from './components/ResultadosNpiPage'
@@ -15,13 +14,13 @@ import FilasPage from './components/FilasPage'
 import LoginPage from './components/LoginPage'
 import TrocarSenha from './components/TrocarSenha'
 
+// "perfil: true" = aba liberada pelo perfil (Adm > Perfis de acesso); as demais são só do admin.
 const ALL_TABS = [
-  { to: '/resultado-geral', label: 'Resultado Geral', key: 'resultado-geral' },
-  { to: '/resultados-npi', label: 'Resultados NPI', key: 'resultados-npi' },
-  { to: '/sac-disparos', label: 'Últimos Disparos (SAC)', key: 'sac-disparos' },
-  { to: '/campanhas', label: 'Campanhas', key: 'campanhas' },
-  { to: '/gantt', label: 'Projetos', key: 'projetos' },
-  { to: '/auditoria', label: 'Auditoria', key: 'auditoria' },
+  { to: '/resultado-geral', label: 'Resultado Geral', key: 'resultado-geral', perfil: true },
+  { to: '/resultados-npi', label: 'Resultados NPI', key: 'resultados-npi', perfil: true },
+  { to: '/sac-disparos', label: 'Últimos Disparos (SAC)', key: 'sac-disparos', perfil: true },
+  { to: '/calendario', label: 'Calendário', key: 'calendario', perfil: true },
+  { to: '/gantt', label: 'Projetos', key: 'projetos', perfil: true },
   { to: '/adm', label: 'Adm', key: 'adm' },
   { to: '/emarsys', label: 'Emarsys', key: 'emarsys' },
   { to: '/receita-pos-disparo', label: 'Receita Pós-Disparo', key: 'receita-pos-disparo' },
@@ -29,22 +28,18 @@ const ALL_TABS = [
   { to: '/filas-atendimento', label: 'Filas', key: 'filas' },
 ]
 
+function podeVer(tab, role, abas) {
+  if (role === 'admin') return true
+  return Boolean(tab.perfil && abas?.includes(tab.key))
+}
+
 // Sem uso por 12 h, desconecta (mesmo prazo da sessão no servidor). Vale para todos os perfis.
 const INACTIVITY_MS = 12 * 60 * 60 * 1000
 
 const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click']
 
-function TopNavigation({ currentRole, viewerTabs, currentUsername, nome, podeAuditoria, loginIndividual, onTrocarSenha, onLogout }) {
-  const visibleTabs = ALL_TABS.filter((tab) => {
-    if (currentRole === 'sac') return tab.key === 'sac-disparos'
-    if (tab.key === 'sac-disparos') return currentRole === 'admin'
-    if (currentRole === 'comercial') return tab.key === 'resultado-geral' || tab.key === 'resultados-npi'
-    if (tab.key === 'adm' || tab.key === 'emarsys' || tab.key === 'receita-pos-disparo' || tab.key === 'catalogo-agente' || tab.key === 'filas') return currentRole === 'admin'
-    if (tab.key === 'auditoria') return podeAuditoria
-    if (currentRole === 'admin') return true
-    if (viewerTabs && viewerTabs[tab.key] === false) return false
-    return true
-  })
+function TopNavigation({ currentRole, abas, currentUsername, nome, loginIndividual, onTrocarSenha, onLogout }) {
+  const visibleTabs = ALL_TABS.filter((tab) => podeVer(tab, currentRole, abas))
 
   const location = useLocation()
   const [menuAberto, setMenuAberto] = useState(false)
@@ -142,20 +137,10 @@ export default function AppRouter() {
   const [authState, setAuthState] = useState('loading')
   const [currentRole, setCurrentRole] = useState(null)
   const [currentUsername, setCurrentUsername] = useState(null)
-  const [viewerTabs, setViewerTabs] = useState(null)
-  const [perfil, setPerfil] = useState(null) // { nome, permissoes, trocar_senha, login_individual }
+  const [perfil, setPerfil] = useState(null) // { nome, abas, edita_calendario, trocar_senha, login_individual }
   const [trocandoSenha, setTrocandoSenha] = useState(false)
   const [sessionMessage, setSessionMessage] = useState(null)
   const inactivityTimer = useRef(null)
-
-  const fetchViewerTabs = useCallback(async () => {
-    try {
-      const res = await fetch('/api/config/viewer-tabs')
-      if (res.ok) setViewerTabs(await res.json())
-    } catch {
-      // ignore
-    }
-  }, [])
 
   const handleLogout = useCallback((reason = null) => {
     if (reason === 'expirada') clearCredentials()
@@ -166,7 +151,6 @@ export default function AppRouter() {
     }
     setCurrentRole(null)
     setCurrentUsername(null)
-    setViewerTabs(null)
     setPerfil(null)
     setTrocandoSenha(false)
     setSessionMessage(
@@ -226,13 +210,12 @@ export default function AppRouter() {
       setCurrentRole(me.role)
       setCurrentUsername(me.username)
       setPerfil(me)
-      if (me.role !== 'admin' && !me.trocar_senha) await fetchViewerTabs()
       setAuthState('authenticated')
     } catch {
       clearCredentials()
       setAuthState('unauthenticated')
     }
-  }, [fetchViewerTabs])
+  }, [])
 
   useEffect(() => {
     checkAuth()
@@ -243,9 +226,8 @@ export default function AppRouter() {
     setCurrentUsername(me.username)
     setCurrentRole(me.role)
     setPerfil(me)
-    if (me.role !== 'admin' && !me.trocar_senha) await fetchViewerTabs()
     setAuthState('authenticated')
-  }, [fetchViewerTabs])
+  }, [])
 
   // Qualquer chamada /api com 401 (sessão vencida ou usuário desativado) volta ao login.
   useEffect(() => {
@@ -254,12 +236,10 @@ export default function AppRouter() {
     return () => window.removeEventListener('sessao-expirada', aoExpirar)
   }, [handleLogout])
 
-  const senhaTrocada = useCallback(async () => {
-    const eraObrigatoria = perfil?.trocar_senha
+  const senhaTrocada = useCallback(() => {
     setTrocandoSenha(false)
     setPerfil((p) => ({ ...p, trocar_senha: false }))
-    if (eraObrigatoria && currentRole !== 'admin') await fetchViewerTabs()
-  }, [perfil, currentRole, fetchViewerTabs])
+  }, [])
 
   if (authState === 'loading') {
     return (
@@ -284,17 +264,18 @@ export default function AppRouter() {
     )
   }
 
-  const podeAuditoria = Boolean(perfil?.permissoes?.includes('auditoria'))
+  const abas = perfil?.abas || []
+  const pode = (key) => podeVer(ALL_TABS.find((t) => t.key === key), currentRole, abas)
+  const primeiraAba = ALL_TABS.find((t) => podeVer(t, currentRole, abas))
 
   return (
     <BrowserRouter>
       <div className="min-h-screen bg-slate-50">
         <TopNavigation
           currentRole={currentRole}
-          viewerTabs={viewerTabs}
+          abas={abas}
           currentUsername={currentUsername}
           nome={perfil?.nome}
-          podeAuditoria={podeAuditoria}
           loginIndividual={Boolean(perfil?.login_individual && perfil?.metodo === 'senha')}
           onTrocarSenha={() => setTrocandoSenha(true)}
           onLogout={() => handleLogout()}
@@ -306,31 +287,37 @@ export default function AppRouter() {
             </div>
           </div>
         )}
-        <Routes>
-          {(() => {
-            // SAC so acessa "Últimos Disparos" - qualquer outra rota volta pra la
-            // em vez de resultado-geral (mesmo padrao de restricao do "comercial",
-            // so que mais estrito: nenhuma outra pagina do portal e permitida).
-            const defaultRoute = currentRole === 'sac' ? '/sac-disparos' : '/resultado-geral'
-            return (
-              <>
-                <Route path="/" element={<Navigate to={defaultRoute} replace />} />
-                <Route path="/campanhas" element={currentRole === 'comercial' || currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <App />} />
-                <Route path="/gantt" element={currentRole === 'comercial' || currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <GanttPage currentRole={currentRole} />} />
-                <Route path="/resultado-geral" element={currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <ResultadoGeralPage currentRole={currentRole} />} />
-                <Route path="/resultados-npi" element={currentRole === 'sac' ? <Navigate to={defaultRoute} replace /> : <ResultadosNpiPage currentRole={currentRole} />} />
-                <Route path="/sac-disparos" element={currentRole === 'sac' || currentRole === 'admin' ? <SacUltimosDisparosPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/auditoria" element={podeAuditoria ? <AuditoriaPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/adm" element={currentRole === 'admin' ? <AdmPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/emarsys" element={currentRole === 'admin' ? <EmarsysPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/receita-pos-disparo" element={currentRole === 'admin' ? <ReceitaPosDisparoPage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/catalogo-agente" element={currentRole === 'admin' ? <CatalogoAgentePage /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="/filas-atendimento" element={currentRole === 'admin' ? <FilasPage admin /> : <Navigate to={defaultRoute} replace />} />
-                <Route path="*" element={<Navigate to={defaultRoute} replace />} />
-              </>
-            )
-          })()}
-        </Routes>
+        {!primeiraAba ? (
+          <div className="mx-auto max-w-md px-4 py-16 text-center">
+            <p className="text-lg font-semibold text-slate-900">Seu perfil ainda não tem nenhuma aba liberada.</p>
+            <p className="mt-2 text-sm text-slate-500">Peça ao admin do portal para liberar o acesso.</p>
+          </div>
+        ) : (
+          <Routes>
+            {(() => {
+              // Cada aba só abre se o perfil liberar; o resto volta para a primeira aba liberada.
+              const inicio = primeiraAba.to
+              const tela = (key, elemento) => (pode(key) ? elemento : <Navigate to={inicio} replace />)
+              return (
+                <>
+                  <Route path="/" element={<Navigate to={inicio} replace />} />
+                  <Route path="/campanhas" element={<Navigate to="/calendario" replace />} />
+                  <Route path="/calendario" element={tela('calendario', <App />)} />
+                  <Route path="/gantt" element={tela('projetos', <GanttPage currentRole={currentRole} />)} />
+                  <Route path="/resultado-geral" element={tela('resultado-geral', <ResultadoGeralPage currentRole={currentRole} />)} />
+                  <Route path="/resultados-npi" element={tela('resultados-npi', <ResultadosNpiPage currentRole={currentRole} />)} />
+                  <Route path="/sac-disparos" element={tela('sac-disparos', <SacUltimosDisparosPage />)} />
+                  <Route path="/adm" element={tela('adm', <AdmPage />)} />
+                  <Route path="/emarsys" element={tela('emarsys', <EmarsysPage />)} />
+                  <Route path="/receita-pos-disparo" element={tela('receita-pos-disparo', <ReceitaPosDisparoPage />)} />
+                  <Route path="/catalogo-agente" element={tela('catalogo-agente', <CatalogoAgentePage />)} />
+                  <Route path="/filas-atendimento" element={tela('filas', <FilasPage admin />)} />
+                  <Route path="*" element={<Navigate to={inicio} replace />} />
+                </>
+              )
+            })()}
+          </Routes>
+        )}
       </div>
     </BrowserRouter>
   )
