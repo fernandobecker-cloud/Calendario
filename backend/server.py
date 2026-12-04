@@ -475,6 +475,8 @@ def get_channel_color(channel: str) -> str:
         return "#25D366"
     if "sms" in channel_norm:
         return "#FF9F0A"
+    if "rcs" in channel_norm:
+        return "#7C3AED"
     return "#8E8E93"
 
 

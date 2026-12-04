@@ -11,6 +11,7 @@ const CHANNEL_COLORS = {
   email: '#0071E3',
   whatsapp: '#25D366',
   sms: '#FF9F0A',
+  rcs: '#7C3AED',
   other: '#8E8E93'
 }
 
@@ -18,6 +19,7 @@ const CHANNEL_SOFT = {
   email:    { bg: '#EFF6FF', text: '#1D4ED8', border: '#BFDBFE', label: 'Email' },
   whatsapp: { bg: '#F0FDF4', text: '#15803D', border: '#BBF7D0', label: 'WhatsApp' },
   sms:      { bg: '#FFFBEB', text: '#B45309', border: '#FDE68A', label: 'SMS' },
+  rcs:      { bg: '#F5F3FF', text: '#6D28D9', border: '#DDD6FE', label: 'RCS' },
   other:    { bg: '#F8FAFC', text: '#475569', border: '#E2E8F0', label: 'Outro' },
 }
 
@@ -110,6 +112,7 @@ function normalizeChannel(channel) {
   if (value.includes('email')) return 'email'
   if (value.includes('whats')) return 'whatsapp'
   if (value.includes('sms')) return 'sms'
+  if (value.includes('rcs')) return 'rcs'
   return 'other'
 }
 
@@ -1526,6 +1529,7 @@ export default function App({ mode = 'campanhas' }) {
           { key: 'email',    label: 'Email',      soft: CHANNEL_SOFT.email },
           { key: 'whatsapp', label: 'WhatsApp',   soft: CHANNEL_SOFT.whatsapp },
           { key: 'sms',      label: 'SMS',        soft: CHANNEL_SOFT.sms },
+          { key: 'rcs',      label: 'RCS',        soft: CHANNEL_SOFT.rcs },
         ].map((item) => {
           const isActive = selectedChannel === item.key
           return (
