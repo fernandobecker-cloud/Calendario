@@ -88,7 +88,22 @@ async def criar(dados: NovoUsuario, request: Request) -> dict[str, Any]:
         )
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Ja existe um usuario com esse login.") from exc
-    return {"login": login, "metodo": dados.metodo, "senha_provisoria": provisoria}
+    resposta: dict[str, Any] = {"login": login, "metodo": dados.metodo, "senha_provisoria": provisoria}
+    if dados.metodo == "teams":
+        resposta["boas_vindas_erro"] = await run_in_threadpool(usuarios.enviar_boas_vindas, login)
+    return resposta
+
+
+@router.post("/{login}/boas-vindas")
+async def boas_vindas(login: str, request: Request) -> dict[str, Any]:
+    """Reenvia a mensagem de boas-vindas no Teams."""
+    _admin(request)
+    if await run_in_threadpool(usuarios.buscar, login) is None:
+        raise HTTPException(status_code=404, detail="Usuario nao encontrado.")
+    erro = await run_in_threadpool(usuarios.enviar_boas_vindas, login)
+    if erro:
+        raise HTTPException(status_code=502, detail=erro)
+    return {"ok": True}
 
 
 @router.post("/teste-teams")
@@ -130,6 +145,7 @@ async def alterar(login: str, dados: AlteraUsuario, request: Request) -> dict[st
     if metodo and metodo != atual["metodo"]:
         if metodo == "teams":
             await run_in_threadpool(usuarios.passar_para_teams, login)
+            resposta["boas_vindas_erro"] = await run_in_threadpool(usuarios.enviar_boas_vindas, login)
         else:
             resposta["senha_provisoria"] = await run_in_threadpool(usuarios.nova_senha_provisoria, login)
         resposta["metodo"] = metodo

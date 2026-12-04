@@ -331,8 +331,8 @@ def teams_configurado() -> bool:
     return bool(os.getenv("TEAMS_WEBHOOK_SENHA", "").strip())
 
 
-def enviar_teams(email: str, titulo: str, linhas: list[str]) -> str | None:
-    """Manda um cartão no chat do Teams da pessoa. Devolve None se deu certo, ou o erro."""
+def enviar_teams(email: str, titulo: str, linhas: list[str], botao: tuple[str, str] | None = None) -> str | None:
+    """Manda um cartão no chat do Teams da pessoa (botao = (texto, url) opcional). None se deu certo, ou o erro."""
     url = os.getenv("TEAMS_WEBHOOK_SENHA", "").strip()
     if not url:
         return "Envio pelo Teams não configurado (TEAMS_WEBHOOK_SENHA)."
@@ -340,6 +340,8 @@ def enviar_teams(email: str, titulo: str, linhas: list[str]) -> str | None:
     corpo += [{"type": "TextBlock", "text": l, "wrap": True, "spacing": "Small"} for l in linhas]
     cartao = {"$schema": "http://adaptivecards.io/schemas/adaptive-card.json", "type": "AdaptiveCard",
               "version": "1.4", "body": corpo}
+    if botao:
+        cartao["actions"] = [{"type": "Action.OpenUrl", "title": botao[0], "url": botao[1]}]
     # O fluxo lê triggerBody()?['destinatario'] e triggerBody()?['cartao'] (o cartão vai como texto JSON).
     try:
         resp = requests.post(url, json={"destinatario": email, "cartao": json.dumps(cartao, ensure_ascii=False)},
@@ -406,3 +408,23 @@ def conferir_codigo(login: str, codigo: str) -> bool:
         conn.execute("UPDATE codigos SET tentativas = ?, usado = ? WHERE rowid = ?",
                      (tentativas, int(tentativas >= CODIGO_MAX_TENTATIVAS), c["rowid"]))
     return False
+
+
+def url_portal() -> str:
+    return os.getenv("PORTAL_URL_PUBLICA", "https://calendario-39gp.onrender.com").rstrip("/")
+
+
+def enviar_boas_vindas(login: str) -> str | None:
+    """Mensagem de boas-vindas no Teams para quem entra por código. None se deu certo, ou o erro."""
+    row = buscar(login)
+    if row is None or row["metodo"] != "teams" or not row["email"]:
+        return "Usuário sem login por código no Teams."
+    primeiro_nome = (row["nome"] or "").split(" ")[0] or row["login"]
+    return enviar_teams(
+        row["email"],
+        f"Bem-vindo(a) ao Portal CRM, {primeiro_nome}!",
+        [f"Seu acesso foi criado. Login: {row['login']}",
+         "Para entrar, digite o login e clique em Continuar: você recebe um código de 6 dígitos aqui no Teams. "
+         "Não há senha."],
+        botao=("Abrir o portal", url_portal()),
+    )

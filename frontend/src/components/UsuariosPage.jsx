@@ -47,7 +47,9 @@ function SenhaGerada({ dados, onFechar }) {
       <p className="mt-1 text-sm text-emerald-800">
         {dados.senha
           ? <>A senha provisória aparece <b>só agora</b>. Copie e mande para a pessoa.</>
-          : 'Copie e mande para a pessoa: ela entra com o login e um código que chega no Teams.'}
+          : dados.boasVindasErro
+            ? `Não consegui mandar a boas-vindas no Teams (${dados.boasVindasErro}). Copie e mande a mensagem abaixo.`
+            : '✓ Mensagem de boas-vindas enviada no Teams da pessoa, com o botão para abrir o portal. Se quiser, copie também.'}
       </p>
       <pre className="mt-3 whitespace-pre-wrap break-all rounded-lg bg-white p-3 text-sm text-slate-800">{texto}</pre>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -95,7 +97,7 @@ export default function UsuariosPage() {
     setSalvando(true)
     try {
       const r = await chamar('/api/usuarios', { method: 'POST', body: JSON.stringify(form) })
-      setSenhaGerada({ titulo: `Usuário ${form.nome} criado.`, login: r.login, senha: r.senha_provisoria })
+      setSenhaGerada({ titulo: `Usuário ${form.nome} criado.`, login: r.login, senha: r.senha_provisoria, boasVindasErro: r.boas_vindas_erro })
       setForm(FORM_VAZIO)
       setLoginEditado(false)
       await carregar()
@@ -114,7 +116,7 @@ export default function UsuariosPage() {
       if (r.senha_provisoria) {
         setSenhaGerada({ titulo: `${u.nome} agora entra com senha.`, login: u.login, senha: r.senha_provisoria })
       } else if (campos.metodo === 'teams') {
-        setSenhaGerada({ titulo: `${u.nome} agora entra com código no Teams.`, login: u.login, senha: null })
+        setSenhaGerada({ titulo: `${u.nome} agora entra com código no Teams.`, login: u.login, senha: null, boasVindasErro: r.boas_vindas_erro })
       }
       await carregar()
     } catch (err) {
@@ -154,6 +156,19 @@ export default function UsuariosPage() {
       setTesteTeams({ ok: true, msg: 'Enviado. Confira o chat do Teams (app Workflows) desse e-mail — pode levar até 1 minuto.' })
     } catch (err) {
       setTesteTeams({ ok: false, msg: err.message })
+    }
+  }
+
+  const reenviarBoasVindas = async (u) => {
+    setErro('')
+    setOcupado(u.login)
+    try {
+      await chamar(`/api/usuarios/${encodeURIComponent(u.login)}/boas-vindas`, { method: 'POST' })
+      window.alert(`Boas-vindas reenviada no Teams de ${u.nome}.`)
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setOcupado('')
     }
   }
 
@@ -306,10 +321,16 @@ export default function UsuariosPage() {
                           </button>
                         </>
                       ) : (
-                        <button type="button" onClick={() => trocarMetodo(u, 'senha')} disabled={ocupado === u.login}
-                          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                          Usar senha
-                        </button>
+                        <>
+                          <button type="button" onClick={() => reenviarBoasVindas(u)} disabled={ocupado === u.login}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                            Reenviar boas-vindas
+                          </button>
+                          <button type="button" onClick={() => trocarMetodo(u, 'senha')} disabled={ocupado === u.login}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                            Usar senha
+                          </button>
+                        </>
                       )}
                       <button type="button" onClick={() => desativar(u)} disabled={ocupado === u.login}
                         className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50">
