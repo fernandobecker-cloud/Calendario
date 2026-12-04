@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import FullCalendar from '@fullcalendar/react'
 import dayGridPlugin from '@fullcalendar/daygrid'
 import interactionPlugin from '@fullcalendar/interaction'
+import listPlugin from '@fullcalendar/list'
 import BriefingsPanel from './components/BriefingsPanel'
 import PerfilClientePage from './components/PerfilClientePage'
 import CargaVendasPage from './components/CargaVendasPage'
@@ -690,6 +691,18 @@ export default function App({ mode = 'campanhas' }) {
       setActiveView('calendar')
     }
   }, [activeView, userManagementEnabled])
+
+  // Só admin cria/edita/exclui campanhas e vê os briefings; os demais só consultam o calendário.
+  const isAdmin = currentUser?.role === 'admin'
+
+  // No celular o calendário abre em lista (o mês fica apertado demais).
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)')
+    const onChange = (e) => setIsMobile(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   const menuItems = useMemo(() => {
     if (mode === 'adm') return ADM_MENU_ITEMS
@@ -1477,27 +1490,31 @@ export default function App({ mode = 'campanhas' }) {
 
   const renderCalendarView = () => (
     <>
-      <section className="rounded-2xl bg-gradient-to-r from-brand-500 to-brand-600 p-6 text-white shadow-soft md:p-8">
+      <section className="rounded-2xl bg-gradient-to-r from-brand-500 to-brand-600 p-5 text-white shadow-soft md:p-8">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight md:text-4xl">CRM Campaign Planner</h1>
             <p className="mt-2 text-sm text-blue-100 md:text-base">Calendario editorial de campanhas</p>
           </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={openCreateForm}
-              className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 transition hover:bg-blue-50"
-            >
-              + Nova Campanha
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportarAberto(true)}
-              className="rounded-xl bg-white/20 px-4 py-2 text-sm font-semibold transition hover:bg-white/30"
-            >
-              Importar planilha
-            </button>
+          <div className="flex flex-wrap gap-2">
+            {isAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={openCreateForm}
+                  className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-700 transition hover:bg-blue-50"
+                >
+                  + Nova Campanha
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImportarAberto(true)}
+                  className="rounded-xl bg-white/20 px-4 py-2 text-sm font-semibold transition hover:bg-white/30"
+                >
+                  Importar planilha
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={handleRefresh}
@@ -1573,19 +1590,27 @@ export default function App({ mode = 'campanhas' }) {
           )}
 
           <FullCalendar
-            plugins={[dayGridPlugin, interactionPlugin]}
-            initialView="dayGridMonth"
+            key={isMobile ? 'celular' : 'computador'}
+            plugins={[dayGridPlugin, interactionPlugin, listPlugin]}
+            initialView={isMobile ? 'listMonth' : 'dayGridMonth'}
             locale="pt-br"
             buttonText={{
               today: 'Hoje',
               month: 'Mes',
-              week: 'Semana'
+              week: 'Semana',
+              list: 'Lista'
             }}
-            headerToolbar={{
+            headerToolbar={isMobile ? {
+              left: 'title',
+              center: '',
+              right: 'prev,next'
+            } : {
               left: 'prev,next today',
               center: 'title',
               right: 'dayGridMonth,dayGridWeek'
             }}
+            footerToolbar={isMobile ? { left: 'today', center: '', right: 'listMonth,dayGridMonth' } : false}
+            noEventsContent="Nenhuma campanha neste mês"
             events={filteredEvents}
             datesSet={handleDatesSet}
             eventClick={handleEventClick}
@@ -1596,6 +1621,27 @@ export default function App({ mode = 'campanhas' }) {
               const status = info.event.extendedProps?.status || ''
               const soft = CHANNEL_SOFT[key] || CHANNEL_SOFT.other
               const iconColor = STATUS_ICON_COLOR[status] ?? soft.text
+              if (info.view.type.startsWith('list')) {
+                return (
+                  <div style={{ cursor: 'pointer' }}>
+                    <div className="font-semibold text-slate-900">{info.event.title}</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs">
+                      <span
+                        className="rounded px-1.5 py-0.5 font-semibold"
+                        style={{ background: soft.bg, color: soft.text, border: `1px solid ${soft.border}` }}
+                      >
+                        {soft.label}
+                      </span>
+                      {status && (
+                        <span className="flex items-center gap-1 text-slate-500">
+                          <span style={{ color: iconColor, display: 'flex' }}><StatusIcon status={status} /></span>
+                          {status}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )
+              }
               return (
                 <div
                   title={`${info.event.title} · ${status}`}
@@ -1628,7 +1674,7 @@ export default function App({ mode = 'campanhas' }) {
         </div>
       </section>
 
-      <BriefingsPanel events={events} onEdit={openEditForm} />
+      {isAdmin && <BriefingsPanel events={events} onEdit={openEditForm} />}
     </>
   )
 
@@ -4252,7 +4298,7 @@ export default function App({ mode = 'campanhas' }) {
           onClick={closeModal}
         >
           <div
-            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-4 flex items-start justify-between gap-4">
@@ -4306,13 +4352,13 @@ export default function App({ mode = 'campanhas' }) {
 
             {selectedEvent.extendedProps?.emarsys ? (
               <ResultadoEmarsys campanha={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
-            ) : (
+            ) : isAdmin && (
               <p className="mt-4 text-xs text-slate-400">
                 Para ver os resultados aqui, clique em Editar e preencha "Campanha Emarsys" (nome ou ID).
               </p>
             )}
 
-            {selectedEvent.extendedProps?._row && (
+            {isAdmin && selectedEvent.extendedProps?._row && (
               <div className="mt-5 flex gap-2 border-t border-slate-100 pt-4">
                 <button
                   type="button"

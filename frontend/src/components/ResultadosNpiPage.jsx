@@ -1193,7 +1193,7 @@ export default function ResultadosNpiPage({ currentRole }) {
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="px-4 py-2">Canal</th>
+                  <th className="sticky left-0 z-10 bg-white px-4 py-2">Canal</th>
                   {periodos.map((p) => (
                     <th key={p.id} className="px-4 py-2 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -1219,7 +1219,7 @@ export default function ResultadosNpiPage({ currentRole }) {
               <tbody>
                 {canais.map((c, i) => (
                   <tr key={c.key} className={i % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
-                    <td className="whitespace-nowrap px-4 py-2 text-sm font-medium text-slate-700">{c.label}</td>
+                    <td className={`sticky left-0 z-10 whitespace-nowrap px-4 py-2 text-sm font-medium text-slate-700 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50'}`}>{c.label}</td>
                     {periodos.map((p) => (
                       <CelulaValor
                         key={p.id}
@@ -1234,7 +1234,7 @@ export default function ResultadosNpiPage({ currentRole }) {
                   </tr>
                 ))}
                 <tr className="border-t border-slate-200 bg-emerald-50/60 font-semibold">
-                  <td className="whitespace-nowrap px-4 py-2 text-sm text-emerald-800">Total de receita atribuída</td>
+                  <td className="sticky left-0 z-10 whitespace-nowrap bg-emerald-50 px-4 py-2 text-sm text-emerald-800">Total de receita atribuída</td>
                   {periodos.map((p) => (
                     <td key={p.id} className="whitespace-nowrap px-4 py-2 text-right text-sm text-emerald-800">
                       {formatCurrency(totalAtribuidoPeriodo(p.id))}
@@ -1245,7 +1245,7 @@ export default function ResultadosNpiPage({ currentRole }) {
                   </td>
                 </tr>
                 <tr className="border-t-2 border-slate-300 bg-slate-100 font-semibold">
-                  <td className="whitespace-nowrap px-4 py-2 text-sm text-slate-900">Total geral</td>
+                  <td className="sticky left-0 z-10 whitespace-nowrap bg-slate-100 px-4 py-2 text-sm text-slate-900">Total geral</td>
                   {periodos.map((p) => (
                     <td key={p.id} className="whitespace-nowrap px-4 py-2 text-right text-sm text-slate-900">
                       {formatCurrency(totalPeriodo(p.id))}

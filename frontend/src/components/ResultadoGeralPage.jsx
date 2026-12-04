@@ -79,8 +79,8 @@ function variationTextColor(value) {
 
 const VIEWS = [
   { key: 'executivo', label: 'Executivo' },
-  { key: 'atribuida', label: 'Atribuída Detalhada' },
-  { key: 'direta', label: 'Direta Detalhada' },
+  { key: 'atribuida', label: 'Atribuída Detalhada', curto: 'Atribuída' },
+  { key: 'direta', label: 'Direta Detalhada', curto: 'Direta' },
 ]
 
 const CHANNEL_CONFIG = {
@@ -260,19 +260,20 @@ export default function ResultadoGeralPage({ currentRole }) {
       {/* No celular o menu lateral vira abas acima do conteúdo */}
       <div className="flex flex-col gap-4 md:flex-row md:gap-6">
         {/* Sidebar */}
-        <aside className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 md:w-52 md:shrink-0 md:overflow-visible">
+        <aside className="md:w-52 md:shrink-0">
           <nav className="flex gap-1 md:flex-col">
             {VIEWS.filter((v) => !v.adminOnly || currentRole === 'admin').map((v) => (
               <button
                 key={v.key}
                 onClick={() => setActiveView(v.key)}
-                className={`shrink-0 whitespace-nowrap rounded-lg px-4 py-2.5 text-left text-sm font-semibold transition md:whitespace-normal ${
+                className={`flex-1 rounded-lg px-3 py-2.5 text-center text-sm font-semibold transition md:flex-none md:px-4 md:text-left ${
                   activeView === v.key
                     ? 'bg-slate-900 text-white'
                     : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {v.label}
+                <span className="md:hidden">{v.curto || v.label}</span>
+                <span className="hidden md:inline">{v.label}</span>
               </button>
             ))}
           </nav>
@@ -431,7 +432,7 @@ function DailyRevenueChart({ items, comparativoAnoAnterior }) {
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
           Receita dia a dia
         </h2>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid w-full grid-cols-1 gap-3 sm:w-auto sm:grid-cols-2">
           <div className="rounded-xl border border-indigo-100 bg-indigo-50 px-4 py-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-indigo-500">Total iPlace</p>
             <p className="mt-0.5 text-base font-bold text-slate-900">{formatCurrency(totalIplace)}</p>
@@ -612,11 +613,11 @@ function CanalAtribuidaCard({ data, startDate, endDate }) {
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
-      <div className="mb-1 flex items-center justify-between">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
           Canal da Receita Atribuída
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-slate-400">
             {(data.matched_rows || 0).toLocaleString('pt-BR')} pedidos cruzados · {(data.total_pedidos_crm || 0).toLocaleString('pt-BR')} atribuídos
           </span>

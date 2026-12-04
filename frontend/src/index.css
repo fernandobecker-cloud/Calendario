@@ -33,3 +33,51 @@ body {
 .fc .fc-event {
   @apply cursor-pointer rounded-md border-0 px-2 py-1 text-xs font-medium;
 }
+
+/* ---- Celular ---- */
+@media (max-width: 767px) {
+  /* Fonte < 16px faz o iPhone dar zoom ao tocar no campo (e não voltar). */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* O campo de data do iOS tem largura mínima própria e estoura o cartão. */
+  input[type='date'] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-width: 0;
+    min-height: 2.5rem;
+  }
+
+  .fc .fc-toolbar {
+    gap: 0.5rem;
+  }
+
+  .fc .fc-toolbar-title {
+    font-size: 1.1rem;
+    text-transform: capitalize;
+  }
+
+  .fc .fc-button {
+    padding: 0.35rem 0.7rem;
+    font-size: 0.85rem;
+  }
+
+  .fc .fc-list-event td {
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
+  }
+
+  .fc .fc-list-event-time {
+    width: 1%;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    color: #64748b;
+  }
+
+  .fc .fc-list-event-graphic {
+    display: none;
+  }
+}

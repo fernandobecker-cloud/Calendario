@@ -741,7 +741,7 @@ def get_events() -> dict[str, Any]:
 
 
 @app.post("/api/events")
-def create_event(ev: EventWrite, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+def create_event(ev: EventWrite, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
     try:
         (novo_id,) = calendario.incluir([ev.model_dump()], user.username)
     except Exception as exc:
@@ -750,7 +750,7 @@ def create_event(ev: EventWrite, user: AuthUser = Depends(get_current_user)) -> 
 
 
 @app.put("/api/events/{event_id}")
-def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
     try:
         calendario.atualizar(event_id, ev.model_dump(), user.username)
     except Exception as exc:
@@ -763,6 +763,7 @@ async def importar_eventos_previa(
     request: Request,
     arquivo: str = Query("planejamento.csv", max_length=200),
     ano: int | None = Query(default=None, ge=2020, le=2100),
+    _admin: AuthUser = Depends(get_admin_user),
 ) -> dict[str, Any]:
     """Le a planilha de planejamento e devolve os eventos, marcando os que ja estao no calendario."""
     from starlette.concurrency import run_in_threadpool
@@ -791,7 +792,7 @@ class EventImport(BaseModel):
 
 
 @app.post("/api/events/importar")
-def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_current_user)) -> dict[str, Any]:
+def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
     if not dados.eventos:
         raise HTTPException(status_code=400, detail="Nenhum evento para importar")
     try:
@@ -802,7 +803,7 @@ def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_current_us
 
 
 @app.delete("/api/events/{event_id}")
-def delete_event(event_id: str) -> dict[str, Any]:
+def delete_event(event_id: str, _admin: AuthUser = Depends(get_admin_user)) -> dict[str, Any]:
     try:
         calendario.excluir(event_id)
     except Exception as exc:
