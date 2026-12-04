@@ -58,20 +58,21 @@ const CAMPANHAS_MENU_ITEMS = [
   { key: 'future-2', label: 'Checklist de Campanha', disabled: true }
 ]
 
+// "grupo" vira um subtítulo no menu lateral (e um grupo na lista do celular).
 const ADM_MENU_ITEMS = [
-  { key: 'usuarios', label: 'Usuários' },
-  { key: 'open-data', label: 'Open Data Emarsys' },
-  { key: 'carga-vendas', label: 'Carga de Vendas' },
-  { key: 'automation-results', label: 'Resultados de Automacoes' },
-  { key: 'open-data-explorer', label: 'Explorador de Tabelas' },
-  { key: 'campanha-detalhe', label: 'Apuracao de Campanhas' },
-  { key: 'perfil-cliente', label: 'Perfil do Cliente' },
-  { key: 'apple-lover', label: 'Apple Lover' },
-  { key: 'perfis', label: 'Perfis de acesso' },
-  { key: 'cupom', label: 'Consulta por Cupom' },
-  { key: 'cupons-voucher', label: 'Cupons (vouchers)' },
-  { key: 'acessorios', label: 'Acessórios' },
-  { key: 'sms-clientes', label: 'Base SMS' },
+  { key: 'usuarios', label: 'Usuários', grupo: 'Acessos' },
+  { key: 'perfis', label: 'Perfis de acesso', grupo: 'Acessos' },
+  { key: 'carga-vendas', label: 'Carga de Vendas', grupo: 'Cargas e sincronizações' },
+  { key: 'cupons-voucher', label: 'Cupons (vouchers)', grupo: 'Cargas e sincronizações' },
+  { key: 'campanha-detalhe', label: 'Apuração de Campanhas', grupo: 'Campanhas e resultados' },
+  { key: 'automation-results', label: 'Resultados de Automações', grupo: 'Campanhas e resultados' },
+  { key: 'perfil-cliente', label: 'Perfil do Cliente', grupo: 'Clientes e consultas' },
+  { key: 'cupom', label: 'Consulta por Cupom', grupo: 'Clientes e consultas' },
+  { key: 'sms-clientes', label: 'Base SMS', grupo: 'Clientes e consultas' },
+  { key: 'apple-lover', label: 'Apple Lover', grupo: 'Clientes e consultas' },
+  { key: 'acessorios', label: 'Acessórios', grupo: 'Clientes e consultas' },
+  { key: 'open-data', label: 'Open Data Emarsys', grupo: 'Dados (técnico)' },
+  { key: 'open-data-explorer', label: 'Explorador de Tabelas', grupo: 'Dados (técnico)' },
 ]
 
 
@@ -242,7 +243,7 @@ function toCsvValue(value) {
 }
 
 export default function App({ mode = 'campanhas' }) {
-  const [activeView, setActiveView] = useState(mode === 'adm' ? 'open-data' : 'calendar')
+  const [activeView, setActiveView] = useState(mode === 'adm' ? 'usuarios' : 'calendar')
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -3673,16 +3674,28 @@ export default function App({ mode = 'campanhas' }) {
             onChange={(e) => setActiveView(e.target.value)}
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-slate-800 md:hidden"
           >
-            {menuItems.map((item) => (
-              <option key={item.key} value={item.key} disabled={item.disabled}>
-                {item.label}
-              </option>
-            ))}
+            {(() => {
+              const opcao = (item) => (
+                <option key={item.key} value={item.key} disabled={item.disabled}>
+                  {item.label}
+                </option>
+              )
+              if (!menuItems.some((item) => item.grupo)) return menuItems.map(opcao)
+              const grupos = [...new Set(menuItems.map((item) => item.grupo))]
+              return grupos.map((g) => (
+                <optgroup key={g} label={g}>{menuItems.filter((item) => item.grupo === g).map(opcao)}</optgroup>
+              ))
+            })()}
           </select>
           <nav className="hidden space-y-1 md:block">
-            {menuItems.map((item) => (
+            {menuItems.map((item, i) => (
+              <Fragment key={item.key}>
+              {item.grupo && item.grupo !== menuItems[i - 1]?.grupo && (
+                <p className={`px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 ${i ? 'pt-3' : ''}`}>
+                  {item.grupo}
+                </p>
+              )}
               <button
-                key={item.key}
                 type="button"
                 disabled={item.disabled}
                 onClick={() => setActiveView(item.key)}
@@ -3694,6 +3707,7 @@ export default function App({ mode = 'campanhas' }) {
               >
                 {item.label}
               </button>
+              </Fragment>
             ))}
           </nav>
         </aside>
