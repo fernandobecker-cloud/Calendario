@@ -362,6 +362,122 @@ def get_admin_user(current_user: AuthUser = Depends(get_current_user)) -> AuthUs
     return current_user
 
 
+class _ImmutableStaticFiles(StaticFiles):
+    """Nome do arquivo muda a cada build (hash do Vite, ex:
+    index-BR8uX5Uj.js) - dá pra cachear por muito tempo sem risco de servir
+    conteúdo desatualizado (um novo build gera um nome novo). Complementa o
+    Cache-Control: no-cache do index.html em `_serve_index_html`: o HTML
+    nunca fica em cache (sempre revalida), os assets hasheados ficam."""
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+# Assets gerados pelo Vite (build React)
+app.mount(
+    "/assets",
+    _ImmutableStaticFiles(directory=str(FRONTEND_DIST_DIR / "assets"), check_dir=False),
+    name="assets",
+)
+
+GA4_PROPERTY_ID = os.getenv("GA4_PROPERTY_ID", "").strip()
+
+
+def normalize_text(text: str | None) -> str:
+    """Normaliza texto para comparacao tolerante a acentos e caixa."""
+    if not text:
+        return ""
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    return ascii_only.strip().lower()
+
+
+def get_channel_color(channel: str) -> str:
+    channel_norm = normalize_text(channel)
+    if "email" in channel_norm:
+        return "#0071E3"
+    if "whats" in channel_norm:
+        return "#25D366"
+    if "sms" in channel_norm:
+        return "#FF9F0A"
+    if "rcs" in channel_norm:
+        return "#7C3AED"
+    return "#8E8E93"
+
+
+def evento_fullcalendar(ev: dict[str, Any]) -> dict[str, Any]:
+    """Converte um evento do calendario (BigQuery) para o formato do FullCalendar."""
+    canal, direcionamento = ev["canal"], ev["direcionamento"]
+    color = get_channel_color(canal)
+    title_parts = [part for part in [canal, direcionamento] if part]
+    return {
+        "id": ev["id"],
+        "title": " - ".join(title_parts) if title_parts else (ev["campanha"] or "Campanha sem titulo"),
+        "start": ev["data"],
+        "allDay": True,
+        "backgroundColor": color,
+        "borderColor": color,
+        "extendedProps": {
+            "canal": canal,
+            "direcionamento": direcionamento,
+            "status": ev["status"],
+            "titulo_original": ev["campanha"],
+            "produto": ev["produto"],
+            "observacao": ev["observacao"],
+            "horario": ev["horario"],
+            "publico": ev["publico"],
+            "emarsys": ev["emarsys"],
+            "data_original": "/".join(reversed(ev["data"].split("-"))),
+            "_row": ev["id"],
+        },
+    }
+
+
+def _serve_index_html(index_file: Path) -> FileResponse:
+    """index.html referencia os arquivos hasheados do build (ex:
+    index-BR8uX5Uj.js) - se o navegador guardar essa pagina em cache sem
+    revalidar, ele fica preso na versao antiga do JS mesmo depois de um
+    deploy novo (bug real: usuario fechou/abriu o navegador, logou, e o
+    botao de uma feature nova so apareceu depois de dar refresh manual -
+    FileResponse nao seta Cache-Control, e o navegador usa heuristica
+    propria pra decidir se reaproveita a copia antiga sem perguntar pro
+    servidor). Cache-Control: no-cache forca revalidacao (If-None-Match/
+    If-Modified-Since) a cada carregamento - ainda pode devolver 304 (sem
+    reenviar o HTML), so nunca serve uma copia desatualizada sem checar."""
+    return FileResponse(str(index_file), headers={"Cache-Control": "no-cache"})
+
+
+def serve_frontend_file(path: str) -> FileResponse:
+    """Serve um arquivo do build React; fallback para index.html (SPA)."""
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Frontend nao encontrado (frontend/dist/index.html ausente). "
+                "No deploy da Render, configure o build para executar "
+                "'cd frontend && npm install && npm run build'."
+            ),
+        )
+
+    target = (FRONTEND_DIST_DIR / path).resolve()
+
+    # Bloqueia path traversal para fora da pasta dist
+    if FRONTEND_DIST_DIR.resolve() not in target.parents and target != FRONTEND_DIST_DIR.resolve():
+        return _serve_index_html(index_file)
+
+    if target == index_file.resolve():
+        return _serve_index_html(index_file)
+
+    if target.is_file():
+        return FileResponse(str(target))
+
+    return _serve_index_html(index_file)
+
+
+
 usuarios.iniciar()
 
 
