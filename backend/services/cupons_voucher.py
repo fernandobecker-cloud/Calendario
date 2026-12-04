@@ -32,6 +32,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import requests
 from dateutil import parser as date_parser
@@ -51,6 +52,7 @@ COUPON_BASE_URL = os.getenv("EMARSYS_COUPON_BASE_URL", f"{_HOST}/api/coupon/v2")
 
 INTERVALO_MIN = int(os.getenv("CUPONS_VOUCHER_SYNC_MINUTOS", "30") or 0)
 _MARGEM = timedelta(days=1)
+_FUSO_BR = ZoneInfo("America/Sao_Paulo")
 _ESPERA_EXPORT_S = 15 * 60
 _TIMEOUT_BQ_S = 120
 
@@ -194,13 +196,56 @@ def _acompanhar(cliente: EmarsysClient, local: str) -> tuple[dict[str, Any], int
     return (resp.json() if resp.content else {}), _retry_after(resp)
 
 
-def _baixar(cliente: EmarsysClient, download_uri: str) -> bytes:
-    url = _url(download_uri)
+_CAMPOS_LINK = ("downloadUri", "downloadUrl", "downloadURL", "download_uri", "download_url", "url", "uri", "link")
+
+
+def _link(dados: Any) -> str | None:
+    if isinstance(dados, dict):
+        for campo in _CAMPOS_LINK:
+            if isinstance(dados.get(campo), str) and dados[campo]:
+                return dados[campo]
+        for chave in ("data", "export"):
+            if isinstance(dados.get(chave), dict):
+                achado = _link(dados[chave])
+                if achado:
+                    return achado
+    return None
+
+
+def _get(cliente: EmarsysClient, url: str) -> requests.Response:
+    url = _url(url)
     # Link pré-assinado de storage não aceita o Bearer; a API sim.
-    headers = cliente.headers() if url.startswith(_HOST) else {}
+    headers = {**cliente.headers(), "Accept": "text/csv, application/json"} if url.startswith(_HOST) else {}
     resp = requests.get(url, headers=headers, timeout=300)
+    if resp.status_code in (401, 403) and url.startswith(_HOST):
+        raise CuponsErro(f"Sem permissão na API de vouchers (HTTP {resp.status_code}) ao baixar o export: "
+                         "ative coupon.pools.exports.download na credencial OAuth do portal.")
     if resp.status_code >= 400:
-        raise CuponsErro(f"Falha ao baixar o export (HTTP {resp.status_code}): {resp.text[:300]}")
+        raise CuponsErro(f"Falha ao baixar o export (HTTP {resp.status_code} em {url}): {resp.text[:300]}")
+    return resp
+
+
+def _baixar(cliente: EmarsysClient, pool_id: int, local: str, dados: dict[str, Any]) -> bytes:
+    """Baixa o arquivo do export terminado: pelo link da resposta, se houver; senão pelo
+    endpoint "Download export" (.../exports/{id}/download), que pode devolver o arquivo
+    ou um JSON com o link."""
+    link = _link(dados)
+    if not link:
+        export_id = dados.get("id")
+        base = local.rstrip("/")
+        if export_id is not None and not base.endswith(f"/{export_id}"):
+            base = f"couponPools/{pool_id}/exports/{export_id}"
+        link = f"{base}/download"
+    resp = _get(cliente, link)
+    if "json" in (resp.headers.get("Content-Type") or "").lower():
+        try:
+            corpo = resp.json()
+        except ValueError:
+            corpo = None
+        interno = _link(corpo)
+        if not interno:
+            raise CuponsErro(f"Download do export devolveu JSON sem link do arquivo: {resp.text[:300]}")
+        resp = _get(cliente, interno)
     return resp.content
 
 
@@ -234,7 +279,10 @@ def _data(valor: str) -> str | None:
     if not valor:
         return None
     try:
-        return date_parser.parse(valor).replace(tzinfo=None, microsecond=0).isoformat()
+        dt = date_parser.parse(valor)
+        if dt.tzinfo:  # a API manda em UTC (...Z); grava no horário de Brasília
+            dt = dt.astimezone(_FUSO_BR)
+        return dt.replace(tzinfo=None, microsecond=0).isoformat()
     except (ValueError, OverflowError):
         return None
 
@@ -393,9 +441,11 @@ def _sincronizar(usuario: str, completa: bool) -> dict[str, Any]:
                     item["dados"] = dados
                 status = dados.get("status")
                 if status == "finished":
-                    if not dados.get("downloadUri"):
-                        raise CuponsErro("Export terminou sem downloadUri.")
-                    linhas = ler_export(_baixar(cliente, dados["downloadUri"]), pool_id, item["pool"]["nome"])
+                    try:
+                        conteudo = _baixar(cliente, pool_id, item["local"], dados)
+                    except CuponsErro as exc:
+                        raise CuponsErro(f"{exc} | resposta do export: {str(dados)[:300]}") from exc
+                    linhas = ler_export(conteudo, pool_id, item["pool"]["nome"])
                     registros.extend(linhas)
                     registrar(item["pool"], item["modo"], len(linhas), None)
                     del pendentes[pool_id]
