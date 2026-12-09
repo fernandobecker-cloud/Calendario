@@ -25,7 +25,7 @@ export function ResultadoEmarsys({ campanha, data }) {
     if (!campanha || !data) return
     let vivo = true
     setEstado({ carregando: true, erro: '', itens: [] })
-    const params = new URLSearchParams({ nome: campanha, start: data, end: somarDias(data, 7) })
+    const params = new URLSearchParams({ nome: campanha.trim(), start: data, end: somarDias(data, 7), exato: 'true' })
     chamar(`/api/open-data/campanha-detalhe?${params}`)
       .then((p) => vivo && setEstado({ carregando: false, erro: '', itens: p.items || [] }))
       .catch((e) => vivo && setEstado({ carregando: false, erro: e.message, itens: [] }))
@@ -52,7 +52,7 @@ export function ResultadoEmarsys({ campanha, data }) {
       ) : erro ? (
         <p className="mt-2 text-rose-700">{erro}</p>
       ) : !itens.length ? (
-        <p className="mt-2 text-slate-600">Nenhuma campanha da Emarsys com o nome ou ID “{campanha}”.</p>
+        <p className="mt-2 text-slate-600">Nenhuma campanha da Emarsys com o nome exato ou ID “{campanha}”.</p>
       ) : (
         <>
           <div className="mt-3 grid grid-cols-2 gap-3">

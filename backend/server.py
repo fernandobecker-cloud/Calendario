@@ -96,6 +96,13 @@ def _iniciar_sincronizacao_de_cupons() -> None:
     cupons_voucher.iniciar()
 
 
+@app.on_event("startup")
+def _iniciar_status_automatico() -> None:
+    # Campanha do calendário com envio detectado na Emarsys passa sozinha para "Finalizada".
+    from backend.services import status_automatico
+    status_automatico.iniciar()
+
+
 def is_single_auth_mode() -> bool:
     return AUTH_MODE in {"single", "simple"}
 

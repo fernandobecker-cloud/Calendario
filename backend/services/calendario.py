@@ -211,6 +211,25 @@ def atualizar(evento_id: str, dados: dict[str, Any], usuario: str) -> None:
     _dml(sql, params)
 
 
+def finalizar_automatico(ids: list[str], status: str, status_abertos: list[str], usuario: str) -> None:
+    """Muda o status só dos eventos que ainda estão abertos (não sobrescreve edição feita no meio tempo)."""
+    params = [
+        bigquery.ArrayQueryParameter("ids", "STRING", ids),
+        bigquery.ArrayQueryParameter("abertos", "STRING", status_abertos),
+        bigquery.ScalarQueryParameter("status", "STRING", status),
+        bigquery.ScalarQueryParameter("usuario", "STRING", usuario),
+    ]
+    sql = (
+        f"UPDATE `{_tabela()}` SET status = @status, atualizado_em = CURRENT_TIMESTAMP(), atualizado_por = @usuario "
+        "WHERE id IN UNNEST(@ids) AND LOWER(TRIM(IFNULL(status, ''))) IN UNNEST(@abertos)"
+    )
+    with _lock:
+        _garantir_tabela()
+        job = _cliente().query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params), timeout=_TIMEOUT_S)
+        job.result(timeout=_TIMEOUT_S)
+        _invalidar()
+
+
 def excluir(evento_id: str) -> None:
     _dml(f"DELETE FROM `{_tabela()}` WHERE id = @id", [bigquery.ScalarQueryParameter("id", "STRING", evento_id)])
 

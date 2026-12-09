@@ -3968,7 +3968,7 @@ export default function App({ mode = 'campanhas' }) {
                   onChange={(e) => setEventFormData(d => ({ ...d, emarsys: e.target.value }))}
                   className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
                 />
-                <span className="text-xs text-slate-400">Puxa envios, aberturas e receita da Emarsys no card (e-mail e SMS). Pelo nome, busca "contém".</span>
+                <span className="text-xs text-slate-400">Puxa envios, aberturas e receita da Emarsys no card (e-mail e SMS). Use o nome exatamente como está na Emarsys (testes com outro nome ficam de fora) ou o ID.</span>
               </label>
 
               <label className="flex flex-col gap-1 text-sm">

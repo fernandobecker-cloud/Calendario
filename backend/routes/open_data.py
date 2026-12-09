@@ -4552,6 +4552,7 @@ def _build_campanha_detalhe_sql(
     nome: str,
     start_date: str | None = None,
     end_date: str | None = None,
+    exato: bool = False,
 ) -> str:
     project_id = _quote_identifier(EMARSYS_OPEN_DATA_PROJECT_ID)
     dataset = _quote_identifier(EMARSYS_OPEN_DATA_DATASET)
@@ -4564,6 +4565,11 @@ def _build_campanha_detalhe_sql(
     revenue_table = _quote_identifier(EMARSYS_OPEN_DATA_REVENUE_ATTRIBUTION_TABLE)
     lookback = EMARSYS_OPEN_DATA_LOOKBACK_DAYS
     safe_nome = _sanitize_campanha_nome(nome)
+    # Calendário: nome exatamente igual (sem diferenciar maiúsculas); senão um "Test 1 <nome>" também entrava.
+    filtro_nome = (
+        f"LOWER(TRIM(name)) = LOWER('{safe_nome}')" if exato
+        else f"LOWER(name) LIKE LOWER('%{safe_nome}%')"
+    )
 
     normalized_start = _validate_optional_iso_date(start_date)
     normalized_end = _validate_optional_iso_date(end_date)
@@ -4599,7 +4605,7 @@ email_camp AS (
   FROM `{project_id}.{dataset}.{email_campaigns_table}`
   WHERE partitiontime >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback} DAY)
     AND id IS NOT NULL
-    AND (LOWER(name) LIKE LOWER('%{safe_nome}%') OR CAST(id AS STRING) = '{safe_nome}')
+    AND ({filtro_nome} OR CAST(id AS STRING) = '{safe_nome}')
   GROUP BY 1, 2
 ),
 sms_camp AS (
@@ -4610,7 +4616,7 @@ sms_camp AS (
   FROM `{project_id}.{dataset}.{sms_campaigns_table}`
   WHERE partitiontime >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback} DAY)
     AND campaign_id IS NOT NULL
-    AND (LOWER(name) LIKE LOWER('%{safe_nome}%') OR CAST(campaign_id AS STRING) = '{safe_nome}')
+    AND ({filtro_nome} OR CAST(campaign_id AS STRING) = '{safe_nome}')
   GROUP BY 1, 2
 ),
 all_camp AS (
@@ -5044,9 +5050,10 @@ def campanha_detalhe(
     nome: str = Query(..., min_length=2, max_length=200),
     start: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    exato: bool = Query(default=False),
 ) -> dict[str, Any]:
     try:
-        sql = _build_campanha_detalhe_sql(nome, start, end)
+        sql = _build_campanha_detalhe_sql(nome, start, end, exato)
         records = run_bigquery_records(sql, EMARSYS_OPEN_DATA_PROJECT_ID, location=EMARSYS_OPEN_DATA_LOCATION or None)
         items = []
         for row in records:
