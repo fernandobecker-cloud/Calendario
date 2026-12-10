@@ -32,12 +32,81 @@ _LIMITE_LISTA = 200
 # Rajada: todos os Microstatus do cliente chegaram dentro de poucos minutos (lote atrasado).
 _RAJADA_MIN = 10
 
-# Nomes conhecidos (tela Eventos externos da Emarsys, dez/2026) - usados se a API não responder.
+# Nomes da tela Eventos externos da Emarsys (dez/2026). A API, quando responde, completa com eventos novos.
 _NOMES_PADRAO = {
-    2652: "Microstatus", 2653: "Faturado", 2654: "Cancelado", 2655: "Aprovado", 2656: "Recebido",
-    2657: "Retirado em loja", 2865: "Token", 3031: "Token_email", 3032: "Token_sms",
-    3428: "pedido_retire_aprovado", 3429: "pedido_retire_recebido", 3430: "pedido_retire_faturado",
-    3431: "pedido_retire_10dias", 3517: "at_pronto_retirada", 4557: "Codigo_abecs",
+    5354: 'Cancelamento_buyback',
+    5310: 'hoje-pay-plus',
+    5235: 'club_sustentacao',
+    5234: 'club_extensao',
+    5233: 'club_cobranca',
+    5232: 'club_finalizacao',
+    5231: 'clube_vencimento',
+    5230: 'club_assinatura',
+    4957: 'app_pedido_recebido',
+    4866: 'Notifica_push',
+    4674: 'at_cancelou_sem_confirmar',
+    4642: 'at_lembrete',
+    4641: 'at_cliente_confirmou',
+    4640: 'at_confirmação_agendamento',
+    4557: 'Codigo_abecs',
+    4445: 'iplace-hoje-90d',
+    4444: 'iplace-club-90d',
+    4374: 'cartao_compra_cancelada',
+    4333: 'lembrete-cartaoiplace',
+    4332: 'lembrete-cdc',
+    4322: 'lembrete-hojepay',
+    4273: 'iplaceclub-ralizou-asinatura',
+    4251: 'Venda_assistida_loja',
+    4250: 'Venda_assistida_sac',
+    4196: 'CRM Ads: Existing Lead',
+    4195: 'CRM Ads: New Lead',
+    4121: 'SMS 9700023 Autoresponder: Opt-out SMS',
+    4119: 'Atualizacao_cadastro',
+    4084: 'Agenda_atualizacao_loja',
+    4063: 'exclusao_conta',
+    4056: 'Agenda_Futura',
+    4022: 'Hojepay_baixeapp',
+    4021: 'Processo_concluido_buyback',
+    4019: 'Pagamento_realizado_buyback',
+    4018: 'Novo_valor_buyback',
+    4017: 'Pagamento_confirmado_buyback',
+    4015: 'Analise_andamento_buyback',
+    4014: 'Produto_recebido_buyback',
+    4013: 'Produto_transito_buyback',
+    4012: 'Pedido_recebido_buyback',
+    3975: 'contato_vendedor',
+    3569: 'pedido_retire_cancelado',
+    3544: 'quitou_iplaceclub',
+    3543: 'quitou_iplacehoje',
+    3517: 'at_pronto_retirada',
+    3516: 'at_em_reparo',
+    3515: 'at_aguardando_ret_cliente',
+    3514: 'at_aguardando_peca',
+    3431: 'pedido_retire_10dias',
+    3430: 'pedido_retire_faturado',
+    3429: 'pedido_retire_recebido',
+    3428: 'pedido_retire_aprovado',
+    3427: 'pedido_locacao_recebido',
+    3426: 'pedido_locacao_faturado',
+    3425: 'cartao_presente_locacao',
+    3424: 'pedido_locacao_aprovado',
+    3423: 'pedido_locacao_cancelado',
+    3422: 'pedido_cancelado',
+    3414: 'Buyback',
+    3413: 'Lr-automatica-correios',
+    3412: 'lr-automatica',
+    3390: 'Cartao Presente',
+    3384: 'test emarsys ticket 552100',
+    3032: 'Token_sms',
+    3031: 'Token_email',
+    2865: 'Token',
+    2657: 'Retirado em loja',
+    2656: 'Recebido',
+    2655: 'Aprovado',
+    2654: 'Cancelado',
+    2653: 'Faturado',
+    2652: 'Microstatus',
+    2283: 'Orçou item',
 }
 _cache_nomes: dict[str, Any] = {"em": 0.0, "nomes": None}
 
@@ -60,6 +129,7 @@ def _nomes_eventos() -> tuple[dict[int, str], str]:
         dados = EmarsysClient()._request("GET", "/event").get("data") or []
         nomes = {int(e["id"]): str(e.get("name") or "") for e in dados if str(e.get("id", "")).isdigit()}
         if nomes:
+            nomes = {**_NOMES_PADRAO, **nomes}
             _cache_nomes.update(em=time.monotonic(), nomes=nomes)
             return nomes, "api"
     except Exception:  # noqa: BLE001 - sem API, usa a lista fixa
@@ -129,6 +199,100 @@ GROUP BY 1, 2, 3
     ])
 
 
+CAMPANHA_MICRO = os.getenv("EVENTO_MICROSTATUS_CAMPANHA", "microstatus").strip().lower()
+_FAIXAS_ATRASO = ["ate 15 min", "15 min a 2 h", "2 a 24 h", "1 a 3 dias", "mais de 3 dias", "sem e-mail"]
+
+
+def _atraso(dias: int) -> list[dict[str, Any]]:
+    """Para cada Microstatus que chegou, o primeiro e-mail de Microstatus enviado ao contato
+    (campanha com "microstatus" no nome) até 7 dias depois. Só eventos com pelo menos 1 dia,
+    para dar tempo de o e-mail sair e entrar no Open Data."""
+    t_sends = od._quote_identifier(od.EMARSYS_OPEN_DATA_EMAIL_SENDS_TABLE)
+    t_camp = od._quote_identifier(od.EMARSYS_OPEN_DATA_EMAIL_CAMPAIGNS_TABLE)
+    base = f"{od._quote_identifier(od.EMARSYS_OPEN_DATA_PROJECT_ID)}.{od._quote_identifier(od.EMARSYS_OPEN_DATA_DATASET)}"
+    sql = f"""
+WITH ev AS (
+  SELECT CAST(contact_id AS STRING) AS contact_id, event_time
+  FROM `{_tabela()}`
+  WHERE event_type_id = @micro
+    AND partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + 2 DAY))
+    AND event_time BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @dias + 1 DAY)
+                       AND TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+),
+camp AS (
+  SELECT DISTINCT CAST(id AS STRING) AS campaign_id
+  FROM `{base}.{t_camp}`
+  WHERE partitiontime >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 400 DAY)
+    AND id IS NOT NULL AND LOWER(name) LIKE CONCAT('%', @campanha, '%')
+),
+env AS (
+  SELECT CAST(contact_id AS STRING) AS contact_id, event_time
+  FROM `{base}.{t_sends}`
+  WHERE partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + 2 DAY))
+    AND CAST(campaign_id AS STRING) IN (SELECT campaign_id FROM camp)
+),
+par AS (
+  SELECT e.contact_id, e.event_time AS chegou_em, MIN(s.event_time) AS enviado_em
+  FROM ev e
+  LEFT JOIN env s
+    ON s.contact_id = e.contact_id
+   AND s.event_time >= TIMESTAMP_SUB(e.event_time, INTERVAL 5 MINUTE)
+   AND s.event_time < TIMESTAMP_ADD(e.event_time, INTERVAL 7 DAY)
+  GROUP BY 1, 2
+)
+SELECT contact_id, chegou_em, enviado_em,
+       TIMESTAMP_DIFF(enviado_em, chegou_em, MINUTE) AS minutos
+FROM par
+"""
+    return _rodar(sql, [
+        bigquery.ScalarQueryParameter("micro", "INT64", MICROSTATUS),
+        bigquery.ScalarQueryParameter("dias", "INT64", dias),
+        bigquery.ScalarQueryParameter("campanha", "STRING", CAMPANHA_MICRO),
+    ])
+
+
+def _faixa_atraso(minutos: int | None) -> str:
+    if minutos is None:
+        return "sem e-mail"
+    if minutos <= 15:
+        return "ate 15 min"
+    if minutos <= 120:
+        return "15 min a 2 h"
+    if minutos <= 1440:
+        return "2 a 24 h"
+    if minutos <= 4320:
+        return "1 a 3 dias"
+    return "mais de 3 dias"
+
+
+def montar_atraso(linhas: list[dict[str, Any]]) -> dict[str, Any]:
+    faixas = {f: 0 for f in _FAIXAS_ATRASO}
+    minutos, atrasados, sem = [], [], []
+    for r in linhas:
+        m = r.get("minutos")
+        m = int(m) if m is not None else None
+        faixas[_faixa_atraso(m)] += 1
+        item = {"contact_id": r["contact_id"], "chegou_em": _iso(r["chegou_em"]),
+                "enviado_em": _iso(r.get("enviado_em")), "minutos": m}
+        if m is None:
+            sem.append(item)
+        else:
+            minutos.append(m)
+            if m > 1440:
+                atrasados.append(item)
+    minutos.sort()
+    ordem = lambda lst, k: sorted(lst, key=k, reverse=True)[:_LIMITE_LISTA]  # noqa: E731
+    return {
+        "eventos": len(linhas),
+        "campanha": CAMPANHA_MICRO,
+        "faixas": faixas,
+        "mediana_min": minutos[len(minutos) // 2] if minutos else None,
+        "p90_min": minutos[int(len(minutos) * 0.9)] if minutos else None,
+        "atrasados": ordem(atrasados, lambda i: i["minutos"] or 0),
+        "sem_email": ordem(sem, lambda i: i["chegou_em"] or ""),
+    }
+
+
 def _iso(v: Any) -> str | None:
     return v.isoformat() if isinstance(v, datetime) else (str(v) if v else None)
 
@@ -195,11 +359,16 @@ async def monitor(
     nomes, fonte_nomes = await run_in_threadpool(_nomes_eventos)
     volume = await run_in_threadpool(_volume, dias)
     sequencia = await run_in_threadpool(_sequencia, dias, espera, prazo)
+    try:
+        atraso = montar_atraso(await run_in_threadpool(_atraso, dias))
+    except HTTPException as exc:  # a parte de envio não derruba o resto da tela
+        atraso = {"erro": str(exc.detail)}
     return {
         "dias": dias, "espera": espera, "prazo": prazo,
         "faturado_id": FATURADO, "microstatus_id": MICROSTATUS,
         "fonte_nomes": fonte_nomes,
         "tipos": montar_volume(volume, nomes),
         "sequencia": montar_sequencia(sequencia),
+        "atraso": atraso,
         "gerado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
