@@ -14,10 +14,10 @@ function horasTexto(h) {
 
 // Silêncio fora do normal: já passou do maior intervalo sem eventos que esse evento teve no período
 // (assim um evento que chega uma vez por dia não fica vermelho de madrugada).
-function silencioAnormal(tipo, dias) {
+function silencioAnormal(tipo, inicio, fim) {
   const h = tipo.horas_sem_evento
   if (h == null || h < 2) return false
-  const valores = horasDoPeriodo(dias).map((x) => tipo.por_hora[x] || 0)
+  const valores = horasDoPeriodo(inicio, fim).map((x) => tipo.por_hora[x] || 0)
   const atual = Math.floor(h)
   let maior = 0
   let corrida = 0
@@ -29,21 +29,32 @@ function silencioAnormal(tipo, dias) {
   return comEventos >= 3 && h > maior + 1
 }
 
-// Lista as últimas `dias` x 24 horas (fuso do navegador = Brasília) no formato da API.
-function horasDoPeriodo(dias) {
-  const fim = new Date()
-  fim.setMinutes(0, 0, 0)
+const p2 = (n) => String(n).padStart(2, '0')
+const chaveHora = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:00`
+
+// Horas de `inicio` 00:00 até `fim` 23:00 (ou até agora), no formato da API (fuso do navegador = Brasília).
+function horasDoPeriodo(inicio, fim) {
   const lista = []
-  for (let i = dias * 24 - 1; i >= 0; i -= 1) {
-    const d = new Date(fim.getTime() - i * 3600 * 1000)
-    const p = (n) => String(n).padStart(2, '0')
-    lista.push(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:00`)
+  const d = new Date(`${inicio}T00:00:00`)
+  const ultimo = new Date(Math.min(new Date(`${fim}T23:00:00`).getTime(), Date.now()))
+  while (d <= ultimo) {
+    lista.push(chaveHora(d))
+    d.setHours(d.getHours() + 1)
   }
   return lista
 }
 
-function GraficoHoras({ tipo, dias }) {
-  const horas = useMemo(() => horasDoPeriodo(dias), [dias])
+const diasNoPeriodo = (inicio, fim) => Math.round((new Date(`${fim}T12:00:00`) - new Date(`${inicio}T12:00:00`)) / 86400000) + 1
+const diaBR = (iso) => (iso || '').split('-').reverse().join('/')
+
+function hojeISO(deslocamento = 0) {
+  const d = new Date()
+  d.setDate(d.getDate() + deslocamento)
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+}
+
+function GraficoHoras({ tipo, inicio, fim }) {
+  const horas = useMemo(() => horasDoPeriodo(inicio, fim), [inicio, fim])
   const valores = horas.map((h) => tipo.por_hora[h] || 0)
   const max = Math.max(1, ...valores)
   const vazias = valores.filter((v) => v === 0).length
@@ -59,7 +70,7 @@ function GraficoHoras({ tipo, dias }) {
       <div className="mt-1 flex justify-between text-[11px] text-slate-400">
         <span>{horas[0].slice(8, 10)}/{horas[0].slice(5, 7)}</span>
         <span>{vazias} hora(s) sem nenhum evento (em vermelho)</span>
-        <span>agora</span>
+        <span>{horas.length ? `${horas[horas.length - 1].slice(8, 10)}/${horas[horas.length - 1].slice(5, 7)}` : ''}</span>
       </div>
     </div>
   )
@@ -106,7 +117,7 @@ function duracao(min) {
   return `${(min / 1440).toFixed(1).replace('.', ',')} dias`
 }
 
-function AtrasoEnvio({ atraso, dias, nomeMicro }) {
+function AtrasoEnvio({ atraso, inicio, fim, nomeMicro }) {
   if (!atraso) return null
   if (atraso.erro) {
     return (
@@ -132,7 +143,7 @@ function AtrasoEnvio({ atraso, dias, nomeMicro }) {
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
       <h3 className="text-base font-semibold text-slate-900">Do {nomeMicro} ao e-mail</h3>
       <p className="mt-1 text-sm text-slate-600">
-        Cada {nomeMicro} que chegou nos últimos {dias} dias (menos o último dia, para dar tempo de o envio aparecer) e quanto
+        Cada {nomeMicro} que chegou de {diaBR(inicio)} a {diaBR(fim)} (menos as últimas 24 h, para dar tempo de o envio aparecer) e quanto
         tempo levou até sair o e-mail de campanha com “{atraso.campanha}” no nome para o mesmo contato.
       </p>
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -161,8 +172,9 @@ function AtrasoEnvio({ atraso, dias, nomeMicro }) {
 }
 
 export default function MonitorEventosPage() {
-  const [dias, setDias] = useState(7)
-  const [espera, setEspera] = useState(5)
+  const [inicio, setInicio] = useState(hojeISO(-12))
+  const [fim, setFim] = useState(hojeISO(-5))
+  const [prazo, setPrazo] = useState(15)
   const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [carregando, setCarregando] = useState(false)
@@ -172,7 +184,7 @@ export default function MonitorEventosPage() {
     setErro('')
     setCarregando(true)
     try {
-      const res = await fetch(`/api/eventos-externos/monitor?dias=${dias}&espera=${espera}`)
+      const res = await fetch(`/api/eventos-externos/monitor?${new URLSearchParams({ inicio, fim, prazo })}`)
       const json = await res.json().catch(() => null)
       if (!res.ok) throw new Error(extrairDetalheErro(json) || `Erro ${res.status}`)
       setDados(json)
@@ -182,9 +194,9 @@ export default function MonitorEventosPage() {
     } finally {
       setCarregando(false)
     }
-  }, [dias, espera])
+  }, [inicio, fim, prazo])
 
-  useEffect(() => { carregar() }, [carregar])
+  useEffect(() => { carregar() }, []) // eslint-disable-line react-hooks/exhaustive-deps -- depois, só no botão
 
   const seq = dados?.sequencia
   const tipo = dados?.tipos.find((t) => t.id === Number(tipoSel))
@@ -209,15 +221,19 @@ export default function MonitorEventosPage() {
         </p>
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <label className="flex flex-col gap-1 text-sm text-slate-600">
-            Período
-            <select value={dias} onChange={(e) => setDias(Number(e.target.value))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
-              {[3, 7, 15, 30].map((d) => <option key={d} value={d}>Últimos {d} dias</option>)}
-            </select>
+            Data inicial
+            <input type="date" value={inicio} max={fim} onChange={(e) => setInicio(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
           </label>
           <label className="flex flex-col gap-1 text-sm text-slate-600">
-            Prazo para chegar o Microstatus
-            <select value={espera} onChange={(e) => setEspera(Number(e.target.value))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
-              {[2, 3, 5, 7, 10].map((d) => <option key={d} value={d}>{d} dias depois do Faturado</option>)}
+            Data final
+            <input type="date" value={fim} min={inicio} max={hojeISO()} onChange={(e) => setFim(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+          </label>
+          <label className="flex flex-col gap-1 text-sm text-slate-600">
+            Contar Microstatus até
+            <select value={prazo} onChange={(e) => setPrazo(Number(e.target.value))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900">
+              {[5, 7, 10, 15, 20, 30].map((d) => <option key={d} value={d}>{d} dias depois do Faturado</option>)}
             </select>
           </label>
           <button type="button" onClick={carregar} disabled={carregando}
@@ -225,6 +241,10 @@ export default function MonitorEventosPage() {
             {carregando ? 'Consultando…' : 'Atualizar'}
           </button>
         </div>
+        <p className="mt-3 text-xs text-slate-500">
+          As datas valem para tudo: Faturados do período (com os Microstatus que chegaram depois, mesmo após a data final),
+          os Microstatus que viraram e-mail e o volume de eventos. Até 92 dias por consulta.
+        </p>
         {erro && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{erro}</p>}
       </section>
 
@@ -234,10 +254,16 @@ export default function MonitorEventosPage() {
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
           <h3 className="text-base font-semibold text-slate-900">{nomeMicro} depois do Faturado</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Clientes com Faturado entre {dados.dias + dados.espera} e {dados.espera} dias atrás (assim todos já tiveram {dados.espera} dias
-            para receber o transporte), e quantos eventos de {nomeMicro} chegaram para cada um em até {dados.prazo} dias.
+            Clientes com Faturado de {diaBR(dados.inicio)} a {diaBR(dados.fim)} e quantos eventos de {nomeMicro} chegaram para cada um
+            em até {dados.prazo} dias depois do Faturado.
             É por cliente: quem teve dois pedidos no período conta uma vez.
           </p>
+          {dados.dias_ainda_abertos > 0 && (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Os Faturados dos últimos {dados.dias_ainda_abertos} dia(s) do período ainda podem receber {nomeMicro} (o primeiro costuma
+              levar uns 3 dias): para esses o resultado é parcial e infla o “Nenhum”. Para um retrato fechado, termine o período 5 dias antes de hoje.
+            </p>
+          )}
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Clientes faturados</p><p className="text-xl font-semibold">{num(total)}</p></div>
             <div className="rounded-xl bg-rose-50 p-3"><p className="text-xs text-rose-700">Sem nenhum {nomeMicro}</p><p className="text-xl font-semibold text-rose-700">{num(seq.faixas['0'])} <span className="text-sm font-normal">({pct(seq.faixas['0'], total)})</span></p></div>
@@ -267,16 +293,16 @@ export default function MonitorEventosPage() {
         </section>
       )}
 
-      {dados && <AtrasoEnvio atraso={dados.atraso} dias={dados.dias} nomeMicro={nomeMicro} />}
+      {dados && <AtrasoEnvio atraso={dados.atraso} inicio={dados.inicio} fim={dados.fim} nomeMicro={nomeMicro} />}
 
       {dados && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
-          <h3 className="text-base font-semibold text-slate-900">Eventos que chegaram nos últimos {dados.dias} dias</h3>
+          <h3 className="text-base font-semibold text-slate-900">Eventos que chegaram de {diaBR(dados.inicio)} a {diaBR(dados.fim)}</h3>
           <p className="mt-1 text-xs text-slate-500">Nomes: {dados.fonte_nomes === 'api' ? 'cadastro de eventos da Emarsys' : 'lista fixa (a API da Emarsys não respondeu)'}. Em vermelho: sem chegar há mais tempo que o maior intervalo normal do evento no período. Clique numa linha para ver o gráfico por hora.</p>
           {tipo && (
             <div className="mt-4">
               <p className="mb-2 text-sm font-semibold text-slate-700">{tipo.nome || `Evento ${tipo.id}`} · por hora</p>
-              <GraficoHoras tipo={tipo} dias={dados.dias} />
+              <GraficoHoras tipo={tipo} inicio={dados.inicio} fim={dados.fim} />
             </div>
           )}
           <div className="mt-4 overflow-x-auto">
@@ -291,9 +317,9 @@ export default function MonitorEventosPage() {
                     <td className="px-3 py-2 font-medium text-slate-800">{t.nome || '—'}</td>
                     <td className="px-3 py-2 text-right text-slate-500">{t.id}</td>
                     <td className="px-3 py-2 text-right">{num(t.eventos)}</td>
-                    <td className="px-3 py-2 text-right">{num(Math.round(t.eventos / dados.dias))}</td>
-                    <td className={`px-3 py-2 whitespace-nowrap ${silencioAnormal(t, dados.dias) ? 'font-semibold text-rose-700' : 'text-slate-600'}`}>
-                      {dataHora(t.ultimo)} · {horasTexto(t.horas_sem_evento)}
+                    <td className="px-3 py-2 text-right">{num(Math.round(t.eventos / diasNoPeriodo(dados.inicio, dados.fim)))}</td>
+                    <td className={`px-3 py-2 whitespace-nowrap ${dados.inclui_hoje && silencioAnormal(t, dados.inicio, dados.fim) ? 'font-semibold text-rose-700' : 'text-slate-600'}`}>
+                      {dataHora(t.ultimo)}{dados.inclui_hoje ? ` · ${horasTexto(t.horas_sem_evento)}` : ''}
                     </td>
                   </tr>
                 ))}

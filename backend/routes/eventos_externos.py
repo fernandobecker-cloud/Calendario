@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -141,12 +142,17 @@ def _tabela() -> str:
     return f"{od._quote_identifier(od.EMARSYS_OPEN_DATA_PROJECT_ID)}.{od._quote_identifier(od.EMARSYS_OPEN_DATA_DATASET)}.{od._quote_identifier(TABELA)}"
 
 
+def _datas(ini: date, fim: date) -> list:
+    return [bigquery.ScalarQueryParameter("ini", "DATE", ini.isoformat()),
+            bigquery.ScalarQueryParameter("fim", "DATE", fim.isoformat())]
+
+
 def _rodar(sql: str, params: list) -> list[dict[str, Any]]:
     return run_bigquery_records(sql, od.EMARSYS_OPEN_DATA_PROJECT_ID,
                                 location=od.EMARSYS_OPEN_DATA_LOCATION or None, timeout=120, params=params)
 
 
-def _volume(dias: int) -> list[dict[str, Any]]:
+def _volume(ini: date, fim: date) -> list[dict[str, Any]]:
     sql = f"""
 SELECT
   event_type_id,
@@ -155,29 +161,31 @@ SELECT
   COUNT(DISTINCT contact_id) AS contatos,
   MAX(event_time) AS ultimo
 FROM `{_tabela()}`
-WHERE partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias DAY))
-  AND event_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @dias DAY)
+WHERE partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+  AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL 2 DAY))
+  AND DATE(event_time, '{_TZ}') BETWEEN @ini AND @fim
 GROUP BY 1, 2
 """
-    return _rodar(sql, [bigquery.ScalarQueryParameter("dias", "INT64", dias)])
+    return _rodar(sql, _datas(ini, fim))
 
 
-def _sequencia(dias: int, espera: int, prazo: int) -> list[dict[str, Any]]:
+def _sequencia(ini: date, fim: date, prazo: int) -> list[dict[str, Any]]:
     sql = f"""
 WITH fat AS (
   SELECT CAST(contact_id AS STRING) AS contact_id, MIN(event_time) AS faturado_em, COUNT(*) AS faturados
   FROM `{_tabela()}`
   WHERE event_type_id = @faturado
-    AND partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + @espera + 1 DAY))
-    AND event_time BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @dias + @espera DAY)
-                       AND TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @espera DAY)
+    AND partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+    AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL 2 DAY))
+    AND DATE(event_time, '{_TZ}') BETWEEN @ini AND @fim
   GROUP BY 1
 ),
 ms AS (
   SELECT CAST(contact_id AS STRING) AS contact_id, event_time
   FROM `{_tabela()}`
   WHERE event_type_id = @micro
-    AND partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + @espera + 1 DAY))
+    AND partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+    AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL @prazo + 2 DAY))
 )
 SELECT
   f.contact_id, f.faturado_em, f.faturados,
@@ -193,8 +201,7 @@ GROUP BY 1, 2, 3
     return _rodar(sql, [
         bigquery.ScalarQueryParameter("faturado", "INT64", FATURADO),
         bigquery.ScalarQueryParameter("micro", "INT64", MICROSTATUS),
-        bigquery.ScalarQueryParameter("dias", "INT64", dias),
-        bigquery.ScalarQueryParameter("espera", "INT64", espera),
+        *_datas(ini, fim),
         bigquery.ScalarQueryParameter("prazo", "INT64", prazo),
     ])
 
@@ -203,8 +210,8 @@ CAMPANHA_MICRO = os.getenv("EVENTO_MICROSTATUS_CAMPANHA", "microstatus").strip()
 _FAIXAS_ATRASO = ["ate 15 min", "15 min a 2 h", "2 a 24 h", "1 a 3 dias", "mais de 3 dias", "sem e-mail"]
 
 
-def _atraso(dias: int) -> list[dict[str, Any]]:
-    """Para cada Microstatus que chegou, o primeiro e-mail de Microstatus enviado ao contato
+def _atraso(ini: date, fim: date) -> list[dict[str, Any]]:
+    """Para cada Microstatus que chegou no período, o primeiro e-mail de Microstatus enviado ao contato
     (campanha com "microstatus" no nome) até 7 dias depois. Só eventos com pelo menos 1 dia,
     para dar tempo de o e-mail sair e entrar no Open Data."""
     t_sends = od._quote_identifier(od.EMARSYS_OPEN_DATA_EMAIL_SENDS_TABLE)
@@ -215,9 +222,10 @@ WITH ev AS (
   SELECT CAST(contact_id AS STRING) AS contact_id, event_time
   FROM `{_tabela()}`
   WHERE event_type_id = @micro
-    AND partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + 2 DAY))
-    AND event_time BETWEEN TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @dias + 1 DAY)
-                       AND TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+    AND partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+    AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL 2 DAY))
+    AND DATE(event_time, '{_TZ}') BETWEEN @ini AND @fim
+    AND event_time <= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
 ),
 camp AS (
   SELECT DISTINCT CAST(id AS STRING) AS campaign_id
@@ -228,7 +236,8 @@ camp AS (
 env AS (
   SELECT CAST(contact_id AS STRING) AS contact_id, event_time
   FROM `{base}.{t_sends}`
-  WHERE partitiontime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL @dias + 2 DAY))
+  WHERE partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+    AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL 10 DAY))
     AND CAST(campaign_id AS STRING) IN (SELECT campaign_id FROM camp)
 ),
 par AS (
@@ -246,7 +255,7 @@ FROM par
 """
     return _rodar(sql, [
         bigquery.ScalarQueryParameter("micro", "INT64", MICROSTATUS),
-        bigquery.ScalarQueryParameter("dias", "INT64", dias),
+        *_datas(ini, fim),
         bigquery.ScalarQueryParameter("campanha", "STRING", CAMPANHA_MICRO),
     ])
 
@@ -348,23 +357,38 @@ def montar_sequencia(linhas: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+MAX_DIAS = 92
+_ESPERA_AVISO = 5
+
+
 @router.get("/monitor")
 async def monitor(
     request: Request,
-    dias: int = Query(default=7, ge=1, le=30),
-    espera: int = Query(default=5, ge=1, le=20),
+    inicio: date | None = Query(default=None),
+    fim: date | None = Query(default=None),
     prazo: int = Query(default=15, ge=1, le=30),
 ) -> dict[str, Any]:
     _admin(request)
+    hoje = datetime.now(ZoneInfo(_TZ)).date()
+    fim = min(fim or hoje, hoje)
+    inicio = inicio or fim - timedelta(days=6)
+    if inicio > fim:
+        raise HTTPException(status_code=422, detail="A data inicial e depois da final.")
+    if (fim - inicio).days + 1 > MAX_DIAS:
+        raise HTTPException(status_code=422, detail=f"Escolha no maximo {MAX_DIAS} dias.")
     nomes, fonte_nomes = await run_in_threadpool(_nomes_eventos)
-    volume = await run_in_threadpool(_volume, dias)
-    sequencia = await run_in_threadpool(_sequencia, dias, espera, prazo)
+    volume = await run_in_threadpool(_volume, inicio, fim)
+    sequencia = await run_in_threadpool(_sequencia, inicio, fim, prazo)
     try:
-        atraso = montar_atraso(await run_in_threadpool(_atraso, dias))
+        atraso = montar_atraso(await run_in_threadpool(_atraso, inicio, fim))
     except HTTPException as exc:  # a parte de envio não derruba o resto da tela
         atraso = {"erro": str(exc.detail)}
+    # Faturados dos últimos dias ainda podem receber Microstatus (o 1º leva ~3 dias): resultado parcial.
+    dias_recentes = max(0, (fim - (hoje - timedelta(days=_ESPERA_AVISO))).days)
     return {
-        "dias": dias, "espera": espera, "prazo": prazo,
+        "inicio": inicio.isoformat(), "fim": fim.isoformat(), "prazo": prazo,
+        "inclui_hoje": fim == hoje,
+        "dias_ainda_abertos": dias_recentes,
         "faturado_id": FATURADO, "microstatus_id": MICROSTATUS,
         "fonte_nomes": fonte_nomes,
         "tipos": montar_volume(volume, nomes),
