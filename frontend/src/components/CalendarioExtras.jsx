@@ -88,6 +88,100 @@ export function ResultadoEmarsys({ campanha, data }) {
   )
 }
 
+// Campo do formulário quando a campanha é da Omni: nome do template, com sugestões dos envios recentes.
+export function CampoTemplateOmni({ valor, onChange }) {
+  const [templates, setTemplates] = useState([])
+
+  useEffect(() => {
+    let vivo = true
+    chamar('/api/open-data/campanha-detalhe-omni/templates')
+      .then((p) => vivo && setTemplates(p.items || []))
+      .catch(() => {})
+    return () => { vivo = false }
+  }, [])
+
+  return (
+    <label className="flex flex-col gap-1 text-sm">
+      <span className="font-medium text-slate-700">Template da Omni (nome exato)</span>
+      <input
+        type="text" list="templates-omni" placeholder="Comece a digitar para ver os templates enviados"
+        value={valor}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+      />
+      <datalist id="templates-omni">
+        {templates.map((t) => (
+          <option key={t.template} value={t.template}>{t.ultimo_envio ? `último envio ${diaBR(t.ultimo_envio)}` : ''}</option>
+        ))}
+      </datalist>
+      <span className="text-xs text-slate-400">Puxa envios, entregues, lidas e receita da Omnichat no card (não usa o Open Data da Emarsys).</span>
+    </label>
+  )
+}
+
+// Resultado da campanha da Omnichat: envios do template do dia do evento até 7 dias depois,
+// receita pela mesma atribuição da aba Resultados NPI.
+export function ResultadoOmni({ template, data }) {
+  const [estado, setEstado] = useState({ carregando: true, erro: '', r: null })
+
+  useEffect(() => {
+    if (!template || !data) return
+    let vivo = true
+    setEstado({ carregando: true, erro: '', r: null })
+    const params = new URLSearchParams({ nome: template.trim(), data })
+    chamar(`/api/open-data/campanha-detalhe-omni?${params}`)
+      .then((r) => vivo && setEstado({ carregando: false, erro: '', r }))
+      .catch((e) => vivo && setEstado({ carregando: false, erro: e.message, r: null }))
+    return () => { vivo = false }
+  }, [template, data])
+
+  const { carregando, erro, r } = estado
+  const pct = (a, b) => (b > 0 ? ` (${((a / b) * 100).toFixed(1)}%)` : '')
+  const pedidosIncompletos = r?.ultimo_pedido && r.ultimo_pedido < somarDias(r.fim, r.janela_dias)
+
+  return (
+    <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-sm">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+        Resultado Omni · {diaBR(data)} a {diaBR(somarDias(data, 7))}
+      </p>
+      {carregando ? (
+        <p className="mt-2 text-slate-500">Buscando “{template}” nos envios da Omnichat… (pode levar alguns segundos)</p>
+      ) : erro ? (
+        <p className="mt-2 text-rose-700">{erro}</p>
+      ) : !r?.itens?.length ? (
+        <p className="mt-2 text-slate-600">Nenhum envio da Omnichat com o template “{template}” nesse período.</p>
+      ) : (
+        <>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div><p className="text-xs text-slate-500">Enviados</p><p className="font-semibold">{num(r.envios)}</p></div>
+            <div>
+              <p className="text-xs text-slate-500">Entregues</p>
+              <p className="font-semibold">{num(r.entregues)}<span className="font-normal text-slate-500">{pct(r.entregues, r.envios)}</span></p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Lidas</p>
+              <p className="font-semibold">{num(r.lidas)}<span className="font-normal text-slate-500">{pct(r.lidas, r.entregues)}</span></p>
+            </div>
+            <div><p className="text-xs text-slate-500">Pedidos atribuídos</p><p className="font-semibold">{num(r.pedidos)}</p></div>
+            <div className="col-span-2"><p className="text-xs text-slate-500">Receita atribuída</p><p className="font-semibold text-emerald-700">{brl(r.receita)}</p></div>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">
+            Receita: compras em até {r.janela_dias} dias depois do envio, mesma regra da aba Resultados NPI (o WhatsApp da Omni tem prioridade sobre e-mail e SMS).
+            {pedidosIncompletos && ` Os pedidos da Emarsys só estão carregados até ${diaBR(r.ultimo_pedido)}, então a receita ainda pode subir.`}
+          </p>
+          {r.itens.length > 1 && (
+            <ul className="mt-2 space-y-1 text-xs text-slate-600">
+              {r.itens.map((i) => (
+                <li key={i.template}><b>{i.template}</b>: {num(i.envios)} env. · {diaBR(i.primeiro_envio)} a {diaBR(i.ultimo_envio)}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 // Importa a planilha de planejamento (.csv/.xlsx) para o calendário, com prévia.
 export function ImportarPlanejamento({ onFechar, onImportado }) {
   const [arquivo, setArquivo] = useState(null)

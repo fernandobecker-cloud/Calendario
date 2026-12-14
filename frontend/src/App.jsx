@@ -10,7 +10,7 @@ import CuponsVoucherPage from './components/CuponsVoucherPage'
 import UsuariosPage from './components/UsuariosPage'
 import PerfisPage from './components/PerfisPage'
 import MonitorEventosPage from './components/MonitorEventosPage'
-import { ImportarPlanejamento, ResultadoEmarsys } from './components/CalendarioExtras'
+import { CampoTemplateOmni, ImportarPlanejamento, ResultadoEmarsys, ResultadoOmni } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
   email: '#0071E3',
@@ -1101,7 +1101,7 @@ export default function App({ mode = 'campanhas' }) {
   }, [])
 
   const openCreateForm = useCallback(() => {
-    setEventFormData({ data: '', campanha: '', canal: '', direcionamento: '', status: '', produto: '', observacao: '', horario: '', publico: '', emarsys: '' })
+    setEventFormData({ data: '', campanha: '', canal: '', direcionamento: '', status: '', produto: '', observacao: '', horario: '', publico: '', emarsys: '', omni: false })
     setEventFormMode('create')
     setEventFormError('')
     setEventFormOpen(true)
@@ -1120,6 +1120,7 @@ export default function App({ mode = 'campanhas' }) {
       horario: p.horario || '',
       publico: p.publico || '',
       emarsys: p.emarsys || '',
+      omni: Boolean(p.omni),
       _row: p._row,
     })
     setEventFormMode('edit')
@@ -3796,10 +3797,12 @@ export default function App({ mode = 'campanhas' }) {
             </div>
 
             {selectedEvent.extendedProps?.emarsys ? (
-              <ResultadoEmarsys campanha={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
+              selectedEvent.extendedProps.omni
+                ? <ResultadoOmni template={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
+                : <ResultadoEmarsys campanha={selectedEvent.extendedProps.emarsys} data={selectedEvent.startStr} />
             ) : podeEditarCalendario && (
               <p className="mt-4 text-xs text-slate-400">
-                Para ver os resultados aqui, clique em Editar e preencha "Campanha Emarsys" (nome ou ID).
+                Para ver os resultados aqui, clique em Editar e preencha "Campanha Emarsys" (nome ou ID) ou marque "Campanha da Omni" e informe o template.
               </p>
             )}
 
@@ -3963,16 +3966,33 @@ export default function App({ mode = 'campanhas' }) {
                 </label>
               </div>
 
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="font-medium text-slate-700">Campanha Emarsys (nome ou ID)</span>
+              <label className="flex items-center gap-2 text-sm">
                 <input
-                  type="text" placeholder="Ex.: 2026_12_08_natal_site ou 12345678"
-                  value={eventFormData.emarsys || ''}
-                  onChange={(e) => setEventFormData(d => ({ ...d, emarsys: e.target.value }))}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                  type="checkbox"
+                  checked={Boolean(eventFormData.omni)}
+                  onChange={(e) => setEventFormData(d => ({ ...d, omni: e.target.checked }))}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-200"
                 />
-                <span className="text-xs text-slate-400">Puxa envios, aberturas e receita da Emarsys no card (e-mail e SMS). Use o nome exatamente como está na Emarsys (testes com outro nome ficam de fora) ou o ID.</span>
+                <span className="font-medium text-slate-700">Campanha da Omni (WhatsApp pela Omnichat)</span>
               </label>
+
+              {eventFormData.omni ? (
+                <CampoTemplateOmni
+                  valor={eventFormData.emarsys || ''}
+                  onChange={(v) => setEventFormData(d => ({ ...d, emarsys: v }))}
+                />
+              ) : (
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-medium text-slate-700">Campanha Emarsys (nome ou ID)</span>
+                  <input
+                    type="text" placeholder="Ex.: 2026_12_08_natal_site ou 12345678"
+                    value={eventFormData.emarsys || ''}
+                    onChange={(e) => setEventFormData(d => ({ ...d, emarsys: e.target.value }))}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-200"
+                  />
+                  <span className="text-xs text-slate-400">Puxa envios, aberturas e receita da Emarsys no card (e-mail e SMS). Use o nome exatamente como está na Emarsys (testes com outro nome ficam de fora) ou o ID.</span>
+                </label>
+              )}
 
               <label className="flex flex-col gap-1 text-sm">
                 <span className="font-medium text-slate-700">Observacao</span>

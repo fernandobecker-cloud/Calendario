@@ -32,7 +32,7 @@ _TIMEOUT_S = 60
 _CACHE_TTL_S = 30
 
 # campos editáveis do evento, na ordem da tabela
-CAMPOS = ("campanha", "canal", "direcionamento", "status", "produto", "observacao", "horario", "publico", "emarsys")
+CAMPOS = ("campanha", "canal", "direcionamento", "status", "produto", "observacao", "horario", "publico", "emarsys", "omni")
 
 _SCHEMA = [
     bigquery.SchemaField("id", "STRING", mode="REQUIRED"),
@@ -148,7 +148,14 @@ def _garantir_tabela() -> None:
         return
     cliente = _cliente()
     try:
-        cliente.get_table(_tabela(), timeout=_TIMEOUT_S)
+        tabela = cliente.get_table(_tabela(), timeout=_TIMEOUT_S)
+        # Coluna nova numa tabela que já existia (ex.: "omni", dez/2026): acrescenta sem mexer nos dados.
+        existentes = {f.name for f in tabela.schema}
+        faltando = [f for f in _SCHEMA if f.name not in existentes]
+        if faltando:
+            tabela.schema = [*tabela.schema, *faltando]
+            cliente.update_table(tabela, ["schema"], timeout=_TIMEOUT_S)
+            _log.info("calendario: coluna(s) %s acrescentada(s)", ", ".join(f.name for f in faltando))
     except NotFound:
         linhas = _linhas_da_planilha()
         if linhas:

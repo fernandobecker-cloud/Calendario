@@ -1,6 +1,7 @@
 """Status automático do calendário: quando a Emarsys mostra envios da campanha
 ligada ao evento (campo "Campanha Emarsys", nome exato ou ID), o status passa
-sozinho para "Finalizada".
+sozinho para "Finalizada". Evento marcado como Omni: vale o envio do template
+(nome exato) na Omnichat.
 
 Roda em segundo plano a cada STATUS_AUTO_INTERVALO_MIN minutos (padrão 30; 0
 desliga). Só mexe em eventos com status Planejada, Briefing Enviado, Programada
@@ -26,7 +27,7 @@ INTERVALO_MIN = int(os.getenv("STATUS_AUTO_INTERVALO_MIN", "30") or 0)
 DIAS = int(os.getenv("STATUS_AUTO_DIAS", "45") or 45)
 STATUS_ABERTOS = ("", "planejada", "briefing enviado", "programada")
 FINAL = "Finalizada"
-USUARIO = "automatico (envio na Emarsys)"
+USUARIO = "automatico (envio na Emarsys/Omni)"
 _TZ = ZoneInfo("America/Sao_Paulo")
 _estado: dict[str, Any] = {"iniciado": False, "ultima": None, "ultimo_erro": None, "finalizadas": 0}
 
@@ -106,6 +107,13 @@ FROM camp c JOIN envios e USING (campaign_id, canal)
     return ultimo
 
 
+def _envios_omni(chaves: list[str], desde: date) -> dict[str, date]:
+    """{template em minúsculas: último dia com envio} das campanhas da Omnichat."""
+    from backend.services import campanha_omni
+
+    return campanha_omni.ultimos_envios(chaves, desde)
+
+
 def rodar() -> int:
     """Uma rodada: devolve quantos eventos foram finalizados."""
     from backend.services import calendario
@@ -115,10 +123,20 @@ def rodar() -> int:
     if not eventos:
         return 0
     desde = min(e["_data"] for e in eventos) - timedelta(days=1)
-    envios = _envios_por_chave(sorted({_chave(e["emarsys"]) for e in eventos}), desde)
-    # Envio a partir da véspera da data do evento (o fuso da partição pode adiantar um dia).
-    ids = [e["id"] for e in eventos
-           if envios.get(_chave(e["emarsys"])) and envios[_chave(e["emarsys"])] >= e["_data"] - timedelta(days=1)]
+    omni = [e for e in eventos if _chave(e.get("omni", "")) == "sim"]
+    emarsys = [e for e in eventos if _chave(e.get("omni", "")) != "sim"]
+    ids: list[str] = []
+    for grupo, buscar in ((emarsys, _envios_por_chave), (omni, _envios_omni)):
+        if not grupo:
+            continue
+        try:
+            envios = buscar(sorted({_chave(e["emarsys"]) for e in grupo}), desde)
+        except Exception:  # noqa: BLE001 - uma fonte fora do ar não trava a outra
+            _log.exception("status automatico: falha ao buscar envios (%s)", buscar.__name__)
+            continue
+        # Envio a partir da véspera da data do evento (o fuso da partição pode adiantar um dia).
+        ids += [e["id"] for e in grupo
+                if envios.get(_chave(e["emarsys"])) and envios[_chave(e["emarsys"])] >= e["_data"] - timedelta(days=1)]
     if ids:
         calendario.finalizar_automatico(ids, FINAL, list(STATUS_ABERTOS), USUARIO)
         _log.info("status automatico: %s campanha(s) finalizada(s)", len(ids))

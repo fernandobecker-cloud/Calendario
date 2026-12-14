@@ -490,6 +490,7 @@ def evento_fullcalendar(ev: dict[str, Any]) -> dict[str, Any]:
             "horario": ev["horario"],
             "publico": ev["publico"],
             "emarsys": ev["emarsys"],
+            "omni": ev.get("omni", "") == "sim",
             "data_original": "/".join(reversed(ev["data"].split("-"))),
             "_row": ev["id"],
         },
@@ -667,6 +668,11 @@ class EventWrite(BaseModel):
     horario: str = Field(default="")
     publico: str = Field(default="")
     emarsys: str = Field(default="", description="Nome ou ID da campanha na Emarsys")
+    omni: bool = Field(default=False, description="Campanha disparada pela Omnichat (resultado vem dos envios da Omni)")
+
+    def gravar(self) -> dict[str, Any]:
+        """Formato da tabela do calendário (colunas de texto)."""
+        return {**self.model_dump(), "omni": "sim" if self.omni else ""}
 
 
 def _calendario_erro(exc: Exception) -> HTTPException:
@@ -687,7 +693,7 @@ def get_events() -> dict[str, Any]:
 @app.post("/api/events")
 def create_event(ev: EventWrite, user: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     try:
-        (novo_id,) = calendario.incluir([ev.model_dump()], user.username)
+        (novo_id,) = calendario.incluir([ev.gravar()], user.username)
     except Exception as exc:
         raise _calendario_erro(exc) from exc
     return {"ok": True, "row": novo_id}
@@ -696,7 +702,7 @@ def create_event(ev: EventWrite, user: AuthUser = Depends(get_calendar_editor)) 
 @app.put("/api/events/{event_id}")
 def update_event(event_id: str, ev: EventWrite, user: AuthUser = Depends(get_calendar_editor)) -> dict[str, Any]:
     try:
-        calendario.atualizar(event_id, ev.model_dump(), user.username)
+        calendario.atualizar(event_id, ev.gravar(), user.username)
     except Exception as exc:
         raise _calendario_erro(exc) from exc
     return {"ok": True, "row": event_id}
@@ -740,7 +746,7 @@ def importar_eventos(dados: EventImport, user: AuthUser = Depends(get_calendar_e
     if not dados.eventos:
         raise HTTPException(status_code=400, detail="Nenhum evento para importar")
     try:
-        ids = calendario.incluir([ev.model_dump() for ev in dados.eventos], user.username, origem="importacao")
+        ids = calendario.incluir([ev.gravar() for ev in dados.eventos], user.username, origem="importacao")
     except Exception as exc:
         raise _calendario_erro(exc) from exc
     return {"ok": True, "gravados": len(ids)}

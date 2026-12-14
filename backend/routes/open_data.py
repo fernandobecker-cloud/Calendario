@@ -5081,6 +5081,37 @@ def campanha_detalhe(
         raise HTTPException(status_code=502, detail=f"Falha ao apurar campanha: {exc}") from exc
 
 
+# Card do calendário para campanhas da Omnichat (caixa "Omni" marcada). O prefixo
+# /campanha-detalhe faz valer a mesma permissão da aba Calendário.
+@router.get("/campanha-detalhe-omni")
+def campanha_detalhe_omni(
+    nome: str = Query(..., min_length=2, max_length=200),
+    data: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+) -> dict[str, Any]:
+    from backend.services import campanha_omni
+
+    if not BASE_VENDAS_BQ_PROJECT:
+        raise HTTPException(status_code=500, detail="BASE_VENDAS_BQ_PROJECT nao configurado.")
+    try:
+        return campanha_omni.resultado(nome, data)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao apurar campanha da Omni: {str(exc)[:300]}") from exc
+
+
+@router.get("/campanha-detalhe-omni/templates")
+def campanha_detalhe_omni_templates() -> dict[str, Any]:
+    from backend.services import campanha_omni
+
+    if not BASE_VENDAS_BQ_PROJECT:
+        return {"items": []}
+    try:
+        return {"items": campanha_omni.templates()}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao listar templates da Omni: {str(exc)[:300]}") from exc
+
+
 def _build_daily_revenue_sql(start_date: str | None = None, end_date: str | None = None) -> str:
     """Receita total iPlace e receita atribuída Emarsys agrupadas por dia."""
     project_id = _quote_identifier(EMARSYS_OPEN_DATA_PROJECT_ID)
