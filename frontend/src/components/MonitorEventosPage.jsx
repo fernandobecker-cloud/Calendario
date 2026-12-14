@@ -171,6 +171,183 @@ function AtrasoEnvio({ atraso, inicio, fim, nomeMicro }) {
   )
 }
 
+function diasDoPeriodo(inicio, fim) {
+  const dias = []
+  for (let d = new Date(`${inicio}T12:00:00`); d <= new Date(`${fim}T12:00:00`); d.setDate(d.getDate() + 1)) {
+    dias.push(`${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`)
+  }
+  return dias
+}
+
+const dataHoraAno = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—')
+
+// Consulta de um evento pelo número: em que dias chegou e as últimas ocorrências.
+function ConsultaEvento() {
+  const [busca, setBusca] = useState('')
+  const [inicio, setInicio] = useState(hojeISO(-29))
+  const [fim, setFim] = useState(hojeISO())
+  const [nomes, setNomes] = useState([])
+  const [r, setR] = useState(null)
+  const [erro, setErro] = useState('')
+  const [carregando, setCarregando] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/eventos-externos/nomes').then((res) => (res.ok ? res.json() : null))
+      .then((j) => j && setNomes(j.items || [])).catch(() => {})
+  }, [])
+
+  // Aceita o número ou o nome escolhido na lista ("2652 · Microstatus").
+  const idDigitado = () => {
+    const m = busca.trim().match(/^(\d+)/)
+    if (m) return m[1]
+    const achado = nomes.find((n) => n.nome.toLowerCase() === busca.trim().toLowerCase())
+    return achado ? String(achado.id) : ''
+  }
+
+  const consultar = async () => {
+    const id = idDigitado()
+    if (!id) { setErro('Informe o número do evento (ou escolha um nome da lista).'); return }
+    setErro('')
+    setCarregando(true)
+    try {
+      const res = await fetch(`/api/eventos-externos/evento?${new URLSearchParams({ id, inicio, fim })}`)
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(extrairDetalheErro(json) || `Erro ${res.status}`)
+      setR(json)
+    } catch (e) {
+      setErro(e.message)
+      setR(null)
+    } finally {
+      setCarregando(false)
+    }
+  }
+
+  const dias = r ? diasDoPeriodo(r.inicio, r.fim) : []
+  const porDia = Object.fromEntries((r?.por_dia || []).map((d) => [d.dia, d]))
+  const max = Math.max(1, ...(r?.por_dia || []).map((d) => d.eventos))
+  const copiar = () => navigator.clipboard?.writeText((r?.ultimas_ocorrencias || []).map((o) => o.contact_id).join('\n'))
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
+      <h3 className="text-base font-semibold text-slate-900">Consultar um evento pelo número</h3>
+      <p className="mt-1 text-sm text-slate-600">
+        Mostra em que dias e horários o evento chegou na Emarsys e as últimas 100 ocorrências (para quem e quando).
+        Bom para testar eventos novos. O Open Data costuma ter algumas horas de atraso.
+      </p>
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
+          Número (ID) ou nome do evento
+          <input type="text" list="nomes-eventos" value={busca} onChange={(e) => setBusca(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && consultar()} placeholder="Ex.: 2652"
+            className="w-72 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+          <datalist id="nomes-eventos">
+            {nomes.map((n) => <option key={n.id} value={`${n.id} · ${n.nome}`} />)}
+          </datalist>
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
+          Data inicial
+          <input type="date" value={inicio} max={fim} onChange={(e) => setInicio(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-slate-600">
+          Data final
+          <input type="date" value={fim} min={inicio} max={hojeISO()} onChange={(e) => setFim(e.target.value)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
+        </label>
+        <button type="button" onClick={consultar} disabled={carregando}
+          className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
+          {carregando ? 'Consultando…' : 'Consultar'}
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">Até 366 dias por consulta.</p>
+      {erro && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{erro}</p>}
+
+      {r && (
+        <div className="mt-5">
+          <p className="text-sm font-semibold text-slate-800">
+            Evento {r.id}{r.nome ? ` · ${r.nome}` : ''} <span className="font-normal text-slate-500">· {diaBR(r.inicio)} a {diaBR(r.fim)}</span>
+          </p>
+          {!r.total ? (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Nenhuma ocorrência desse evento no período. Confira o número e lembre que o Open Data pode levar algumas horas para mostrar eventos recentes.
+            </p>
+          ) : (
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Ocorrências</p><p className="text-xl font-semibold">{num(r.total)}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Dias com evento</p><p className="text-xl font-semibold">{num(r.dias_com_evento)} <span className="text-sm font-normal text-slate-500">de {dias.length}</span></p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Primeira no período</p><p className="text-sm font-semibold">{dataHoraAno(r.primeiro)}</p></div>
+                <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Última</p><p className="text-sm font-semibold">{dataHoraAno(r.ultimo)}</p></div>
+              </div>
+              <div className="mt-4">
+                <div className="flex h-28 items-end gap-px rounded-lg bg-slate-50 p-2">
+                  {dias.map((d) => {
+                    const v = porDia[d]?.eventos || 0
+                    return (
+                      <div key={d} title={`${diaBR(d)} · ${num(v)} evento(s)${v ? ` · ${num(porDia[d].contatos)} contato(s)` : ''}`}
+                        className={`flex-1 rounded-sm ${v ? 'bg-indigo-500' : 'bg-slate-200'}`}
+                        style={{ height: `${v ? Math.max(4, (v / max) * 100) : 3}%` }} />
+                    )
+                  })}
+                </div>
+                <div className="mt-1 flex justify-between text-[11px] text-slate-400">
+                  <span>{diaBR(r.inicio)}</span><span>passe o mouse numa barra para ver o dia</span><span>{diaBR(r.fim)}</span>
+                </div>
+              </div>
+              <details className="mt-4 rounded-xl border border-slate-200">
+                <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-700">Dias com evento ({num(r.dias_com_evento)})</summary>
+                <div className="max-h-80 overflow-auto border-t border-slate-100 p-4">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-white text-left text-slate-500">
+                      <tr><th className="py-1 pr-3">Dia</th><th className="py-1 pr-3 text-right">Eventos</th><th className="py-1 pr-3 text-right">Contatos</th><th className="py-1 pr-3">Primeiro</th><th className="py-1">Último</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {[...r.por_dia].reverse().map((d) => (
+                        <tr key={d.dia}>
+                          <td className="py-1 pr-3">{diaBR(d.dia)}</td>
+                          <td className="py-1 pr-3 text-right">{num(d.eventos)}</td>
+                          <td className="py-1 pr-3 text-right">{num(d.contatos)}</td>
+                          <td className="py-1 pr-3">{dataHora(d.primeiro)}</td>
+                          <td className="py-1">{dataHora(d.ultimo)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+              <details className="mt-3 rounded-xl border border-slate-200">
+                <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-700">
+                  Últimas ocorrências <span className="font-normal text-slate-500">({num(r.ultimas_ocorrencias.length)}{r.total > r.ultimas_ocorrencias.length ? ` de ${num(r.total)}` : ''})</span>
+                </summary>
+                <div className="border-t border-slate-100 p-4">
+                  <button type="button" onClick={copiar} className="mb-3 text-xs font-semibold text-indigo-600 hover:underline">Copiar os contact_id</button>
+                  <div className="max-h-96 overflow-auto">
+                    <table className="w-full text-xs">
+                      <thead className="sticky top-0 bg-white text-left text-slate-500">
+                        <tr><th className="py-1 pr-3">contact_id</th><th className="py-1 pr-3">customer_id</th><th className="py-1 pr-3">Chegou em</th><th className="py-1">No Open Data em</th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {r.ultimas_ocorrencias.map((o, i) => (
+                          <tr key={`${o.contact_id}-${o.chegou_em}-${i}`}>
+                            <td className="py-1 pr-3 font-mono">{o.contact_id || '—'}</td>
+                            <td className="py-1 pr-3 font-mono">{o.customer_id || '—'}</td>
+                            <td className="py-1 pr-3 whitespace-nowrap">{dataHoraAno(o.chegou_em)}</td>
+                            <td className="py-1 whitespace-nowrap">{dataHoraAno(o.carregado_em)}{o.horas_ate_open_data != null ? ` (+${String(o.horas_ate_open_data).replace('.', ',')} h)` : ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </details>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function MonitorEventosPage() {
   const [inicio, setInicio] = useState(hojeISO(-12))
   const [fim, setFim] = useState(hojeISO(-5))
@@ -247,6 +424,8 @@ export default function MonitorEventosPage() {
         </p>
         {erro && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{erro}</p>}
       </section>
+
+      <ConsultaEvento />
 
       {carregando && !dados && <p className="text-sm text-slate-500">Consultando o Open Data (pode levar alguns segundos)…</p>}
 

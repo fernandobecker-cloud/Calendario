@@ -396,3 +396,87 @@ async def monitor(
         "atraso": atraso,
         "gerado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Consulta de um evento pelo número (ID): quando chegou, dia a dia, e as últimas
+# ocorrências. Serve para testar eventos novos, que não aparecem fácil na lista.
+MAX_DIAS_EVENTO = 366
+_LIMITE_OCORRENCIAS = 100
+
+
+def _evento(evento_id: int, ini: date, fim: date) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    filtro = f"""
+FROM `{_tabela()}`
+WHERE event_type_id = @evento
+  AND partitiontime >= TIMESTAMP(DATE_SUB(@ini, INTERVAL 1 DAY))
+  AND partitiontime < TIMESTAMP(DATE_ADD(@fim, INTERVAL 2 DAY))
+  AND DATE(event_time, '{_TZ}') BETWEEN @ini AND @fim"""
+    params = [*_datas(ini, fim), bigquery.ScalarQueryParameter("evento", "INT64", evento_id)]
+    por_dia = _rodar(f"""
+SELECT DATE(event_time, '{_TZ}') AS dia, COUNT(*) AS eventos, COUNT(DISTINCT contact_id) AS contatos,
+       MIN(event_time) AS primeiro, MAX(event_time) AS ultimo
+{filtro}
+GROUP BY 1 ORDER BY 1""", params)
+    ultimos = _rodar(f"""
+SELECT CAST(contact_id AS STRING) AS contact_id, CAST(customer_id AS STRING) AS customer_id,
+       event_time, loaded_at
+{filtro}
+ORDER BY event_time DESC
+LIMIT {_LIMITE_OCORRENCIAS}""", params)
+    return por_dia, ultimos
+
+
+def montar_evento(por_dia: list[dict[str, Any]], ultimos: list[dict[str, Any]]) -> dict[str, Any]:
+    dias = [
+        {"dia": r["dia"].isoformat() if isinstance(r.get("dia"), date) else str(r.get("dia")),
+         "eventos": int(r.get("eventos") or 0), "contatos": int(r.get("contatos") or 0),
+         "primeiro": _iso(r.get("primeiro")), "ultimo": _iso(r.get("ultimo"))}
+        for r in por_dia
+    ]
+    ocorrencias = []
+    for r in ultimos:
+        chegou, carregou = r.get("event_time"), r.get("loaded_at")
+        atraso = None
+        if isinstance(chegou, datetime) and isinstance(carregou, datetime):
+            atraso = round((carregou - chegou).total_seconds() / 3600, 1)
+        ocorrencias.append({"contact_id": r.get("contact_id"), "customer_id": r.get("customer_id"),
+                            "chegou_em": _iso(chegou), "carregado_em": _iso(carregou), "horas_ate_open_data": atraso})
+    return {
+        "total": sum(d["eventos"] for d in dias),
+        "dias_com_evento": len(dias),
+        "primeiro": dias[0]["primeiro"] if dias else None,
+        "ultimo": dias[-1]["ultimo"] if dias else None,
+        "por_dia": dias,
+        "ultimas_ocorrencias": ocorrencias,
+        "limite_ocorrencias": _LIMITE_OCORRENCIAS,
+    }
+
+
+@router.get("/evento")
+async def evento(
+    request: Request,
+    id: int = Query(..., ge=1, le=10_000_000),
+    inicio: date | None = Query(default=None),
+    fim: date | None = Query(default=None),
+) -> dict[str, Any]:
+    _admin(request)
+    hoje = datetime.now(ZoneInfo(_TZ)).date()
+    fim = min(fim or hoje, hoje)
+    inicio = inicio or fim - timedelta(days=29)
+    if inicio > fim:
+        raise HTTPException(status_code=422, detail="A data inicial e depois da final.")
+    if (fim - inicio).days + 1 > MAX_DIAS_EVENTO:
+        raise HTTPException(status_code=422, detail=f"Escolha no maximo {MAX_DIAS_EVENTO} dias.")
+    nomes, _ = await run_in_threadpool(_nomes_eventos)
+    por_dia, ultimos = await run_in_threadpool(_evento, id, inicio, fim)
+    return {"id": id, "nome": nomes.get(id, ""), "inicio": inicio.isoformat(), "fim": fim.isoformat(),
+            **montar_evento(por_dia, ultimos)}
+
+
+@router.get("/nomes")
+async def nomes_eventos(request: Request) -> dict[str, Any]:
+    """Lista {id, nome} dos eventos externos, para a busca por nome na tela."""
+    _admin(request)
+    nomes, fonte = await run_in_threadpool(_nomes_eventos)
+    return {"fonte": fonte, "items": [{"id": i, "nome": n} for i, n in sorted(nomes.items())]}
