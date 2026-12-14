@@ -3839,10 +3839,10 @@ export default function App({ mode = 'campanhas' }) {
           aria-modal="true"
         >
           <div
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white px-6 pb-0 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-5 flex items-center justify-between">
+            <div className="sticky top-0 z-10 -mx-6 mb-5 flex items-center justify-between border-b border-slate-100 bg-white px-6 py-4">
               <h2 className="text-lg font-semibold text-slate-900">
                 {eventFormMode === 'create' ? 'Nova Campanha' : 'Editar Campanha'}
               </h2>
@@ -4004,7 +4004,7 @@ export default function App({ mode = 'campanhas' }) {
                 />
               </label>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="sticky bottom-0 -mx-6 flex justify-end gap-2 border-t border-slate-100 bg-white px-6 py-4">
                 <button
                   type="button"
                   onClick={() => setEventFormOpen(false)}
