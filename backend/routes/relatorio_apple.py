@@ -27,7 +27,7 @@ enviados.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -225,14 +225,16 @@ def _div(a: float | None, b: float | None) -> float | None:
     return a / b
 
 
-def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str], janela_dias: int) -> dict[str, Any]:
+def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str], janela_dias: int,
+                     comparar_npi: bool = True) -> dict[str, Any]:
     start = min(p["start_date"] for p in periodos)
     end = max(p["end_date"] for p in periodos)
 
     # 1) Receita por disparo - mesmo calculo da aba NPI, periodo a periodo.
     receita: dict[tuple[str, str], dict[str, Any]] = {}
     for p in periodos:
-        calc = calcular_npi_canal(p["start_date"], p["end_date"], template_titles, janela_dias)
+        # calcular_npi_canal exige pelo menos um template; sem Omni no período, um nome que não existe.
+        calc = calcular_npi_canal(p["start_date"], p["end_date"], template_titles or ["(sem template)"], janela_dias)
         for d in calc["disparos"]:
             key = (_canal_de(d["canal"]), d["disparo_id"])
             acc = receita.setdefault(key, {
@@ -349,11 +351,11 @@ def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str],
     # bate se o periodo foi (re)calculado com os mesmos templates/janela.
     ids_periodos = {p["id"] for p in periodos}
     aba_npi: dict[str, float] = {}
-    for v in npi_db.get_npi_valores():
+    for v in (npi_db.get_npi_valores() if comparar_npi else []):
         if v["periodo_id"] in ids_periodos:
             aba_npi[v["canal"]] = round(aba_npi.get(v["canal"], 0.0) + v["receita"], 2)
     comparacao = {}
-    for canal in sorted(set(aba_npi) | {l["canal"] for l in linhas}):
+    for canal in (sorted(set(aba_npi) | {l["canal"] for l in linhas}) if comparar_npi else []):
         if canal == "sem_atribuicao":
             continue
         soma = round(sum(l["receita_atribuida"] for l in linhas if l["canal"] == canal), 2)
@@ -386,3 +388,90 @@ def relatorio_npi(request: Request, payload: RelatorioPayload) -> dict[str, Any]
     if not periodos:
         raise HTTPException(status_code=400, detail="Escolha pelo menos um periodo NPI.")
     return montar_relatorio(periodos, payload.template_titles, payload.janela_dias)
+
+
+# ---------------------------------------------------------------------------
+# Relatório por datas, sem depender dos períodos da aba Resultados NPI (aba Adm).
+# A receita usa a mesma regra (disparo no período, compra até `janela_dias` depois),
+# calculada mês a mês para não estourar a memória do Render; o resultado é o mesmo
+# de um período único, porque a venda de um disparo do mês anterior conta lá.
+MAX_DIAS_RELATORIO = 186
+
+
+def _admin(request: Request) -> None:
+    if getattr(getattr(request.state, "auth_user", None), "role", None) != "admin":
+        raise HTTPException(status_code=403, detail="Apenas administradores podem gerar o relatorio da Apple")
+
+
+def _validar_datas(inicio: date, fim: date) -> None:
+    if inicio > fim:
+        raise HTTPException(status_code=422, detail="A data inicial e depois da final.")
+    if (fim - inicio).days + 1 > MAX_DIAS_RELATORIO:
+        raise HTTPException(status_code=422, detail=f"Escolha no maximo {MAX_DIAS_RELATORIO} dias.")
+
+
+def fatiar_por_mes(inicio: date, fim: date) -> list[dict[str, Any]]:
+    fatias, atual = [], inicio
+    while atual <= fim:
+        prox_mes = (atual.replace(day=1) + timedelta(days=32)).replace(day=1)
+        ate = min(fim, prox_mes - timedelta(days=1))
+        fatias.append({"id": None, "start_date": atual.isoformat(), "end_date": ate.isoformat()})
+        atual = ate + timedelta(days=1)
+    return fatias
+
+
+def templates_do_periodo(inicio: date, fim: date) -> list[dict[str, Any]]:
+    """Templates da Omnichat com envio entregue entre inicio e fim."""
+    from backend.routes.open_data import _omni_envios_sql
+
+    if not BASE_VENDAS_BQ_PROJECT:
+        return []
+    sql = f"""
+SELECT template_title,
+       COUNT(DISTINCT campaign_message_id) AS entregues,
+       MIN(DATE(campaign_message_created_at, '{_TZ}')) AS primeiro_envio,
+       MAX(DATE(campaign_message_created_at, '{_TZ}')) AS ultimo_envio
+FROM {_omni_envios_sql()}
+WHERE delivered = 1 AND template_title IS NOT NULL AND TRIM(template_title) != ''
+  AND DATE(campaign_message_created_at, '{_TZ}') BETWEEN @inicio AND @fim
+GROUP BY template_title
+ORDER BY primeiro_envio, template_title
+""".strip()
+    linhas = run_bigquery_records(
+        sql, BASE_VENDAS_BQ_PROJECT, location=EMARSYS_OPEN_DATA_LOCATION or None, timeout=60,
+        params=[bigquery.ScalarQueryParameter("inicio", "DATE", inicio.isoformat()),
+                bigquery.ScalarQueryParameter("fim", "DATE", fim.isoformat())],
+    )
+    iso = lambda v: v.isoformat() if isinstance(v, date) else v  # noqa: E731
+    return [{"template_title": str(r.get("template_title") or ""), "entregues": int(r.get("entregues") or 0),
+             "primeiro_envio": iso(r.get("primeiro_envio")), "ultimo_envio": iso(r.get("ultimo_envio"))}
+            for r in linhas]
+
+
+@router.get("/templates")
+def relatorio_templates(request: Request, inicio: date, fim: date) -> dict[str, Any]:
+    _admin(request)
+    _validar_datas(inicio, fim)
+    return {"items": templates_do_periodo(inicio, fim)}
+
+
+class RelatorioDatasPayload(BaseModel):
+    inicio: date
+    fim: date
+    template_titles: list[str] | None = None  # None = todos os templates da Omni com envio no período
+    janela_dias: int = 7
+
+
+@router.post("/periodo")
+def relatorio_periodo(request: Request, payload: RelatorioDatasPayload) -> dict[str, Any]:
+    _admin(request)
+    _validar_datas(payload.inicio, payload.fim)
+    if not 1 <= payload.janela_dias <= 30:
+        raise HTTPException(status_code=422, detail="Janela de atribuicao entre 1 e 30 dias.")
+    templates = payload.template_titles
+    if templates is None:
+        templates = [t["template_title"] for t in templates_do_periodo(payload.inicio, payload.fim)]
+    resultado = montar_relatorio(fatiar_por_mes(payload.inicio, payload.fim), templates, payload.janela_dias,
+                                 comparar_npi=False)
+    return {**resultado, "inicio": payload.inicio.isoformat(), "fim": payload.fim.isoformat(),
+            "templates_omni": templates}

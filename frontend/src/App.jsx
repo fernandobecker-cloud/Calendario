@@ -10,6 +10,7 @@ import CuponsVoucherPage from './components/CuponsVoucherPage'
 import UsuariosPage from './components/UsuariosPage'
 import PerfisPage from './components/PerfisPage'
 import MonitorEventosPage from './components/MonitorEventosPage'
+import RelatorioApplePage from './components/RelatorioApplePage'
 import { CampoTemplateOmni, ImportarPlanejamento, ResultadoEmarsys, ResultadoOmni } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
@@ -68,6 +69,7 @@ const ADM_MENU_ITEMS = [
   { key: 'campanha-detalhe', label: 'Apuração de Campanhas', grupo: 'Campanhas e resultados' },
   { key: 'automation-results', label: 'Resultados de Automações', grupo: 'Campanhas e resultados' },
   { key: 'monitor-eventos', label: 'Monitor de eventos externos', grupo: 'Campanhas e resultados' },
+  { key: 'relatorio-apple', label: 'Relatório Apple', grupo: 'Campanhas e resultados' },
   { key: 'perfil-cliente', label: 'Perfil do Cliente', grupo: 'Clientes e consultas' },
   { key: 'cupom', label: 'Consulta por Cupom', grupo: 'Clientes e consultas' },
   { key: 'sms-clientes', label: 'Base SMS', grupo: 'Clientes e consultas' },
@@ -3724,6 +3726,7 @@ export default function App({ mode = 'campanhas' }) {
           {activeView === 'users' && userManagementEnabled && renderUsersView()}
           {activeView === 'perfis' && <PerfisPage />}
           {activeView === 'monitor-eventos' && <MonitorEventosPage />}
+          {activeView === 'relatorio-apple' && <RelatorioApplePage />}
           {activeView === 'campanha-detalhe' && renderCampanhaDetalheView()}
           {activeView === 'perfil-cliente' && <PerfilClientePage />}
           {activeView === 'carga-vendas' && <CargaVendasPage />}
