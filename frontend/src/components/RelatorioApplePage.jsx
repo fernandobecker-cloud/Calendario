@@ -138,6 +138,17 @@ export default function RelatorioApplePage() {
     invest: t.invest + (l.AA_investimento || 0),
   }), { apple: 0, outros: 0, invest: 0 })
 
+  // Quebra por canal e plataforma (o WhatsApp nativo da Emarsys separado do da Omni).
+  const ROTULO_CANAL = { email: 'E-mail', sms: 'SMS', whatsapp_nativo: 'WhatsApp nativo (Emarsys)', whatsapp_omni: 'WhatsApp Omni', rcs: 'RCS', web_push: 'Web Push' }
+  const porCanal = Object.values((resultado?.linhas || []).reduce((acc, l) => {
+    const c = acc[l.canal] || (acc[l.canal] = { canal: l.canal, disparos: 0, envios: 0, receita: 0, invest: 0 })
+    c.disparos += 1
+    c.envios += l.J_envios || 0
+    c.receita += (l.T_receita_apple || 0) + (l.V_receita_nao_apple || 0)
+    c.invest += l.AA_investimento || 0
+    return acc
+  }, {})).sort((a, b) => b.receita - a.receita)
+
   return (
     <div className="space-y-5">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft md:p-6">
@@ -222,12 +233,37 @@ export default function RelatorioApplePage() {
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Investimento</p><p className="text-lg font-semibold">{brl(totais.invest)}</p></div>
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">ROAS</p><p className="text-lg font-semibold">{totais.invest ? ((totais.apple + totais.outros) / totais.invest).toFixed(1).replace('.', ',') : '-'}</p></div>
           </div>
+          <div className="mt-4 overflow-x-auto">
+            <table className="min-w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-slate-500">
+                  <th className="px-2 py-1">Canal</th>
+                  <th className="px-2 py-1 text-right">Disparos</th>
+                  <th className="px-2 py-1 text-right">Envios</th>
+                  <th className="px-2 py-1 text-right">Receita (Apple + não Apple)</th>
+                  <th className="px-2 py-1 text-right">Investimento</th>
+                </tr>
+              </thead>
+              <tbody>
+                {porCanal.map((c) => (
+                  <tr key={c.canal} className="border-b border-slate-100">
+                    <td className="px-2 py-1 font-medium text-slate-700">{ROTULO_CANAL[c.canal] || c.canal}</td>
+                    <td className="px-2 py-1 text-right">{c.disparos.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-1 text-right">{c.envios.toLocaleString('pt-BR')}</td>
+                    <td className="px-2 py-1 text-right">{brl(c.receita)}</td>
+                    <td className="px-2 py-1 text-right">{brl(c.invest)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div className="mt-4 max-h-[32rem] overflow-auto">
             <table className="min-w-full text-xs">
               <thead className="sticky top-0 bg-white">
                 <tr className="border-b border-slate-200 text-left text-slate-500">
                   <th className="px-2 py-1">Data</th>
                   <th className="px-2 py-1">Formato</th>
+                  <th className="px-2 py-1">Plataforma</th>
                   <th className="px-2 py-1">Campanha</th>
                   <th className="px-2 py-1 text-right">Envios</th>
                   <th className="px-2 py-1 text-right">Apple Revenue</th>
@@ -241,6 +277,7 @@ export default function RelatorioApplePage() {
                   <tr key={`${l.canal}-${l.disparo_id}`} className="border-b border-slate-100">
                     <td className="whitespace-nowrap px-2 py-1">{formatarCelulaCsv(l.B_data_disparo, 'data')}</td>
                     <td className="px-2 py-1">{l.H_formato}</td>
+                    <td className={`px-2 py-1 ${l.plataforma === 'Omni' ? 'font-semibold text-emerald-700' : 'text-slate-600'}`}>{l.plataforma || 'Emarsys'}</td>
                     <td className="px-2 py-1">{l.nome_campanha}</td>
                     <td className="px-2 py-1 text-right">{l.J_envios?.toLocaleString('pt-BR') ?? '-'}</td>
                     <td className="px-2 py-1 text-right">{brl(l.T_receita_apple)}</td>

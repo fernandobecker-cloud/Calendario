@@ -71,6 +71,9 @@ FORMATO = {
 
 _TZ = "America/Sao_Paulo"
 
+# De onde saiu o disparo (só para a tela e a coluna Contexto; o template da Apple não tem essa coluna).
+PLATAFORMA = {"whatsapp_omni": "Omni"}
+
 
 def _t(name: str) -> str:
     """Tabela do Open Data (todas tem o sufixo do id da conta, igual ao dataset)."""
@@ -303,7 +306,10 @@ def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str],
         pedidos = len(r.get("pedidos", ()))
         data = m.get("data")
 
+        plataforma = PLATAFORMA.get(canal, "Emarsys")
         contexto = []
+        if canal in ("whatsapp_nativo", "whatsapp_omni"):
+            contexto.append("WhatsApp Omnichat" if canal == "whatsapp_omni" else "WhatsApp nativo Emarsys")
         if r.get("receita_sem_detalhe"):
             contexto.append(f"R$ {r['receita_sem_detalhe']:.2f} de receita sem detalhe de produto (fora de T e V)")
         if not envios:
@@ -312,6 +318,7 @@ def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str],
         linhas.append({
             "canal": canal,
             "disparo_id": disparo_id,
+            "plataforma": plataforma,
             "nome_campanha": m.get("nome") or (disparo_id if canal == "whatsapp_omni" else f"Campanha #{disparo_id}"),
             "A_parceiro": "iPlace",
             "B_data_disparo": data.isoformat() if isinstance(data, date) else data,
