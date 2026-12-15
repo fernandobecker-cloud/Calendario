@@ -301,7 +301,8 @@ def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str],
         optout = m.get("optout")
         receita_total = r.get("receita", 0.0)
         receita_apple = r.get("receita_apple", 0.0)
-        receita_outros = receita_total - receita_apple - r.get("receita_sem_detalhe", 0.0)
+        # Pedido sem detalhe de produto entra como não Apple (decisão do usuário, 2026-12): T + V = receita atribuída.
+        receita_outros = receita_total - receita_apple
         investimento = (envios or 0) * CUSTO_POR_ENVIO.get(formato, 0.0)
         pedidos = len(r.get("pedidos", ()))
         data = m.get("data")
@@ -311,7 +312,7 @@ def montar_relatorio(periodos: list[dict[str, Any]], template_titles: list[str],
         if canal in ("whatsapp_nativo", "whatsapp_omni"):
             contexto.append("WhatsApp Omnichat" if canal == "whatsapp_omni" else "WhatsApp nativo Emarsys")
         if r.get("receita_sem_detalhe"):
-            contexto.append(f"R$ {r['receita_sem_detalhe']:.2f} de receita sem detalhe de produto (fora de T e V)")
+            contexto.append(f"Inclui R$ {r['receita_sem_detalhe']:.2f} sem detalhe de produto, lançados como não Apple (V)")
         if not envios:
             contexto.append("Sem envio encontrado no período - só receita atribuída")
 

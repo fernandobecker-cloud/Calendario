@@ -227,9 +227,10 @@ export default function RelatorioApplePage() {
               Baixar CSV (colunas do template)
             </button>
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <div className="rounded-xl bg-emerald-50 p-3"><p className="text-xs text-emerald-800">Receita atribuída total</p><p className="text-lg font-semibold text-emerald-800">{brl(totais.apple + totais.outros)}</p><p className="text-[11px] text-emerald-700">mesma conta da aba Resultados NPI</p></div>
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Apple Revenue</p><p className="text-lg font-semibold text-emerald-700">{brl(totais.apple)}</p></div>
-            <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Revenue não Apple</p><p className="text-lg font-semibold">{brl(totais.outros)}</p></div>
+            <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Revenue não Apple</p><p className="text-lg font-semibold">{brl(totais.outros)}</p><p className="text-[11px] text-slate-400">inclui pedidos sem detalhe de produto</p></div>
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Investimento</p><p className="text-lg font-semibold">{brl(totais.invest)}</p></div>
             <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">ROAS</p><p className="text-lg font-semibold">{totais.invest ? ((totais.apple + totais.outros) / totais.invest).toFixed(1).replace('.', ',') : '-'}</p></div>
           </div>
