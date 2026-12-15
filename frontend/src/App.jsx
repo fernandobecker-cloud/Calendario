@@ -11,6 +11,7 @@ import UsuariosPage from './components/UsuariosPage'
 import PerfisPage from './components/PerfisPage'
 import MonitorEventosPage from './components/MonitorEventosPage'
 import RelatorioApplePage from './components/RelatorioApplePage'
+import { isoLocal, mapaFeriados } from './feriados'
 import { CampoTemplateOmni, ImportarPlanejamento, ResultadoEmarsys, ResultadoOmni } from './components/CalendarioExtras'
 
 const CHANNEL_COLORS = {
@@ -1094,7 +1095,24 @@ export default function App({ mode = 'campanhas' }) {
     return Object.entries(map).filter(([, count]) => count >= 3)
   }, [filteredEvents])
 
+  // Feriados nacionais (ano passado até daqui a 2 anos), marcados no calendário.
+  const feriados = useMemo(() => {
+    const ano = new Date().getFullYear()
+    return mapaFeriados([ano - 1, ano, ano + 1, ano + 2])
+  }, [])
+  // Na lista (celular) os dias sem campanha não aparecem: o feriado entra como item da lista.
+  const feriadoEventos = useMemo(() => Object.entries(feriados).map(([data, f]) => ({
+    id: `feriado-${data}`,
+    title: f.facultativo ? `${f.nome} (ponto facultativo)` : `Feriado: ${f.nome}`,
+    start: data,
+    allDay: true,
+    backgroundColor: 'transparent',
+    borderColor: 'transparent',
+    extendedProps: { feriado: true },
+  })), [feriados])
+
   const handleEventClick = useCallback((clickInfo) => {
+    if (clickInfo.event.extendedProps?.feriado) return
     setSelectedEvent(clickInfo.event)
   }, [])
 
@@ -1493,8 +1511,24 @@ export default function App({ mode = 'campanhas' }) {
             }}
             footerToolbar={isMobile ? { left: 'today', center: '', right: 'listMonth,dayGridMonth' } : false}
             noEventsContent="Nenhuma campanha neste mês"
-            events={filteredEvents}
+            events={isMobile ? [...filteredEvents, ...feriadoEventos] : filteredEvents}
             datesSet={handleDatesSet}
+            dayCellClassNames={(arg) => {
+              const f = feriados[isoLocal(arg.date)]
+              return f ? [f.facultativo ? 'bg-amber-50' : 'bg-rose-50'] : []
+            }}
+            dayCellContent={(arg) => {
+              const f = feriados[isoLocal(arg.date)]
+              if (!f || arg.view.type.startsWith('list')) return arg.dayNumberText
+              return (
+                <span className="flex items-center gap-1" title={f.facultativo ? `${f.nome} (ponto facultativo nacional)` : `Feriado nacional: ${f.nome}`}>
+                  <span className={`max-w-[7rem] truncate rounded px-1 text-[10px] font-semibold ${f.facultativo ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}`}>
+                    {f.nome}
+                  </span>
+                  <span>{arg.dayNumberText}</span>
+                </span>
+              )
+            }}
             eventClick={handleEventClick}
             height="auto"
             dayMaxEventRows={3}
@@ -1503,6 +1537,13 @@ export default function App({ mode = 'campanhas' }) {
               const status = info.event.extendedProps?.status || ''
               const soft = CHANNEL_SOFT[key] || CHANNEL_SOFT.other
               const iconColor = STATUS_ICON_COLOR[status] ?? soft.text
+              if (info.event.extendedProps?.feriado) {
+                return (
+                  <div className="text-sm font-semibold text-rose-700" style={{ cursor: 'default' }}>
+                    {info.event.title}
+                  </div>
+                )
+              }
               if (info.view.type.startsWith('list')) {
                 return (
                   <div style={{ cursor: 'pointer' }}>
