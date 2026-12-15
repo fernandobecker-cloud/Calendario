@@ -44,6 +44,7 @@ from backend.routes.agente_catalogo import router as agente_catalogo_router
 from backend.routes.filas_publico import router as filas_publico_router
 from backend.routes.usuarios import perfis_router, router as usuarios_router
 from backend.routes.eventos_externos import router as eventos_externos_router
+from backend.routes.whatsapp_respostas import router as whatsapp_respostas_router, webhook_router as sinch_webhook_router
 
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
@@ -82,6 +83,8 @@ app.include_router(filas_publico_router)
 app.include_router(usuarios_router)
 app.include_router(perfis_router)
 app.include_router(eventos_externos_router)
+app.include_router(whatsapp_respostas_router)
+app.include_router(sinch_webhook_router)
 
 
 @app.on_event("startup")
