@@ -89,12 +89,39 @@ def _admin(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Apenas administradores podem executar esta acao")
 
 
+# Quando a mesma mensagem tem mais de uma ação (ex.: descadastro pendente + respondida), mostra a mais importante.
+_PRIORIDADE_ACAO = ("respondido", "descadastrado", "erro", "descadastro_pendente", "pulado")
+_ORDEM_ACAO_SQL = "CASE acao " + " ".join(f"WHEN '{a}' THEN {i}" for i, a in enumerate(_PRIORIDADE_ACAO)) + " ELSE 9 END"
+
+
+def _prioridade(acao: Any) -> int:
+    return _PRIORIDADE_ACAO.index(acao) if acao in _PRIORIDADE_ACAO else 9
+
+
+def _completar_acoes(respostas: list[dict[str, Any]]) -> None:
+    """O BigQuery às vezes perde a gravação da ação; o registro local (últimas 300) completa."""
+    try:
+        locais: dict[str, dict[str, Any]] = {}
+        for a in wa.ultimas_acoes(300):
+            atual = locais.get(a.get("message_id") or "")
+            if atual is None or _prioridade(a["acao"]) < _prioridade(atual["acao"]):
+                locais[a.get("message_id") or ""] = a
+    except Exception as exc:  # noqa: BLE001
+        log.warning("respostas whatsapp: sem o registro local de ações: %s", exc)
+        return
+    for r in respostas:
+        a = locais.get(r.get("message_id") or "")
+        if a and _prioridade(a["acao"]) < _prioridade(r.get("acao")):
+            r.update(acao=a["acao"], acao_em=a["momento"], acao_detalhe=a.get("detalhe"))
+
+
 def _respostas(ini: date, fim: date) -> list[dict[str, Any]]:
     from backend.event_sources import run_bigquery_records
     from backend.routes import open_data as od
     from backend.services.omni_campanhas import tabela
 
     wr.garantir_tabelas()
+    wa.garantir_tabela_acoes()
     sql = f"""
 WITH r AS (
   SELECT * FROM `{tabela(wr.TABELA)}`
@@ -110,9 +137,16 @@ p AS (
   SELECT phone, ARRAY_AGG(DISTINCT contact_id IGNORE NULLS LIMIT 5) AS contact_ids
   FROM {od._ponte_emarsys_sql()}
   GROUP BY phone
+),
+a AS (
+  SELECT message_id, acao, momento AS acao_em, detalhe AS acao_detalhe
+  FROM `{tabela(wa.TABELA_ACOES)}`
+  WHERE DATE(momento, '{_TZ}') BETWEEN @ini AND DATE_ADD(@fim, INTERVAL 1 DAY)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY message_id ORDER BY {_ORDEM_ACAO_SQL}, momento DESC) = 1
 )
-SELECT r.message_id, r.recebido_em, r.telefone, r.tipo, r.categoria, t.texto, p.contact_ids
-FROM r LEFT JOIN t USING (message_id) LEFT JOIN p ON p.phone = r.telefone
+SELECT r.message_id, r.recebido_em, r.telefone, r.tipo, r.categoria, t.texto, p.contact_ids,
+       a.acao, a.acao_em, a.acao_detalhe
+FROM r LEFT JOIN t USING (message_id) LEFT JOIN p ON p.phone = r.telefone LEFT JOIN a USING (message_id)
 ORDER BY r.recebido_em DESC
 LIMIT 50000
 """
@@ -261,6 +295,9 @@ def montar(respostas: list[dict[str, Any]], envios: list[dict[str, Any]],
                 "categoria": cat,
                 "texto": r.get("texto"),
                 "campanha": campanha,
+                "acao": r.get("acao"),
+                "acao_em": _ts(r.get("acao_em")).isoformat() if _ts(r.get("acao_em")) else None,
+                "acao_detalhe": r.get("acao_detalhe"),
             })
 
     enviados = {str(t.get("campanha")): t for t in totais}
@@ -300,6 +337,7 @@ def montar(respostas: list[dict[str, Any]], envios: list[dict[str, Any]],
 
 def _calcular(ini: date, fim: date) -> dict[str, Any]:
     respostas = _respostas(ini, fim)
+    _completar_acoes(respostas)
     ids = sorted({int(i) for r in respostas for i in (r.get("contact_ids") or []) if str(i).isdigit()})
     envios = _envios_dos_contatos(ids, ini, fim)
     totais = _envios_por_campanha(ini, fim) if respostas else []

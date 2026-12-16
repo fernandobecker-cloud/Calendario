@@ -25,6 +25,27 @@ const CATEGORIAS = Object.keys(ROTULO)
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const diaBR = (s) => (s || '').slice(0, 10).split('-').reverse().join('/')
+const SELO_ACAO = {
+  respondido: ['Respondida', 'bg-emerald-50 text-emerald-700'],
+  descadastrado: ['Descadastrada', 'bg-emerald-50 text-emerald-700'],
+  descadastro_pendente: ['Descadastro pendente', 'bg-amber-50 text-amber-700'],
+  erro: ['Erro no envio', 'bg-rose-50 text-rose-700'],
+  pulado: ['Não respondida', 'bg-slate-100 text-slate-600'],
+}
+
+function SeloAcao({ item }) {
+  if (!item.acao) return <span className="text-xs text-slate-400">-</span>
+  const [rotulo, cor] = SELO_ACAO[item.acao] || [item.acao, 'bg-slate-100 text-slate-600']
+  return (
+    <div title={item.acao_detalhe || ''}>
+      <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${cor}`}>{rotulo}</span>
+      <p className="mt-0.5 whitespace-nowrap text-[11px] text-slate-500">
+        {item.acao === 'pulado' || item.acao === 'erro' ? (item.acao_detalhe || '') : horaBR(item.acao_em)}
+      </p>
+    </div>
+  )
+}
+
 const horaBR = (s) => (s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-')
 const pct = (v) => (v == null ? '-' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`)
 const num = (v) => Number(v || 0).toLocaleString('pt-BR')
@@ -207,7 +228,7 @@ export default function WhatsappRespostasPage() {
                 <thead className="sticky top-0 bg-white">
                   <tr className="text-left text-xs text-slate-500">
                     <th className="py-1 pr-3">Quando</th><th className="py-1 pr-3">Telefone</th><th className="py-1 pr-3">Categoria</th>
-                    <th className="py-1 pr-3">Mensagem</th><th className="py-1">Campanha</th>
+                    <th className="py-1 pr-3">Mensagem</th><th className="py-1 pr-3">Resposta automática</th><th className="py-1">Campanha</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -217,10 +238,11 @@ export default function WhatsappRespostasPage() {
                       <td className="whitespace-nowrap py-1.5 pr-3 text-xs text-slate-500">{u.telefone}</td>
                       <td className="py-1.5 pr-3"><Selo categoria={u.categoria} /></td>
                       <td className="py-1.5 pr-3 text-slate-800">{u.texto || <span className="text-xs text-slate-400">{u.tipo === 'midia' ? '(mídia)' : '(texto já apagado ou vazio)'}</span>}</td>
+                      <td className="py-1.5 pr-3"><SeloAcao item={u} /></td>
                       <td className="py-1.5 text-xs text-slate-600">{u.campanha || '-'}</td>
                     </tr>
                   ))}
-                  {!ultimas.length && <tr><td colSpan={5} className="py-3 text-xs text-slate-400">Nada por aqui.</td></tr>}
+                  {!ultimas.length && <tr><td colSpan={6} className="py-3 text-xs text-slate-400">Nada por aqui.</td></tr>}
                 </tbody>
               </table>
             </div>
