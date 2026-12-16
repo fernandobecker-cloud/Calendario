@@ -424,6 +424,24 @@ async def acoes(request: Request, inicio: str = Query(...), fim: str = Query(...
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@router.get("/ultimas-acoes")
+async def ultimas_acoes(request: Request):
+    """Últimas ações da resposta automática, do disco do portal (não depende do BigQuery)."""
+    _admin(request)
+    return {"itens": await run_in_threadpool(wa.ultimas_acoes, 50)}
+
+
+@router.post("/teste-envio")
+async def teste_envio(request: Request, corpo: dict = Body(...)):
+    _admin(request)
+    try:
+        return await run_in_threadpool(wa.testar_envio, str(corpo.get("telefone") or ""), _usuario(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @router.post("/descadastro-resolvido")
 async def descadastro_resolvido(request: Request, corpo: dict = Body(...)):
     """Marca um descadastro pendente como feito à mão na Emarsys (sai da lista)."""

@@ -13,6 +13,7 @@ const ROTULO_ACAO = {
   respondido: 'Respondidas', pulado: 'Não respondidas', descadastrado: 'Descadastradas na Emarsys',
   descadastro_pendente: 'Descadastro pendente', erro: 'Erros',
 }
+const ROTULO_ACAO_CURTO = { ...ROTULO_ACAO, respondido: 'Respondida', pulado: 'Não respondida', erro: 'Erro', teste: 'Envio de teste', descadastro_resolvido: 'Descadastro feito à mão' }
 const horaBR = (s) => (s ? new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-')
 const telBR = (t) => (t && t.length === 11 ? `(${t.slice(0, 2)}) ${t.slice(2, 7)}-${t.slice(7)}` : t)
 
@@ -41,6 +42,20 @@ export function ConfigRespostaAutomatica() {
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   const [salvo, setSalvo] = useState('')
+  const [teste, setTeste] = useState({ numero: '', enviando: false, ok: '', erro: '' })
+
+  const enviarTeste = async () => {
+    const numero = teste.numero || (cfg.numeros_teste || [])[0] || ''
+    setTeste({ ...teste, numero, enviando: true, ok: '', erro: '' })
+    try {
+      const p = await chamar('/api/whatsapp-respostas/teste-envio', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ telefone: numero }),
+      })
+      setTeste({ numero, enviando: false, erro: '', ok: `A Sinch aceitou (id ${p.sinch_message_id}). Se não chegar em 1 minuto, procure esse id no log de mensagens da Sinch.` })
+    } catch (e) {
+      setTeste({ numero, enviando: false, ok: '', erro: e.message })
+    }
+  }
 
   const aplicar = (p) => {
     setCfg(p)
@@ -159,6 +174,25 @@ export function ConfigRespostaAutomatica() {
         })}
       </div>
 
+      <div className="mt-5 rounded-xl border border-dashed border-slate-300 p-4">
+        <p className="text-sm font-semibold text-slate-800">Envio de teste</p>
+        <p className="text-xs text-slate-500">
+          Manda um texto de teste agora e mostra a resposta da Sinch. O número precisa ter escrito para o número das campanhas
+          nas últimas 24 h (regra do WhatsApp para texto livre).
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input value={teste.numero} onChange={(e) => setTeste({ ...teste, numero: e.target.value })}
+            placeholder={(cfg.numeros_teste || [])[0] || '11 98765-4321'}
+            className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-900" />
+          <button type="button" onClick={enviarTeste} disabled={teste.enviando}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+            {teste.enviando ? 'Enviando…' : 'Enviar teste'}
+          </button>
+        </div>
+        {teste.ok && <p className="mt-2 text-xs text-emerald-700">{teste.ok}</p>}
+        {teste.erro && <p className="mt-2 break-words text-xs text-rose-600">{teste.erro}</p>}
+      </div>
+
       <div className="mt-5 flex flex-wrap items-center gap-3">
         <button type="button" onClick={salvar} disabled={salvando}
           className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-50">
@@ -177,8 +211,12 @@ export function AcoesRespostaAutomatica({ inicio, fim, versao }) {
   const [erro, setErro] = useState('')
   const [marcando, setMarcando] = useState('')
 
-  const carregar = () => chamar(`/api/whatsapp-respostas/acoes?${new URLSearchParams({ inicio, fim })}`)
-    .then((p) => { setDados(p); setErro('') }).catch((e) => setErro(e.message))
+  const [locais, setLocais] = useState([])
+  const carregar = () => {
+    chamar('/api/whatsapp-respostas/ultimas-acoes').then((p) => setLocais(p.itens || [])).catch(() => {})
+    return chamar(`/api/whatsapp-respostas/acoes?${new URLSearchParams({ inicio, fim })}`)
+      .then((p) => { setDados(p); setErro('') }).catch((e) => setErro(e.message))
+  }
   useEffect(() => { carregar() }, [versao]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const resolver = async (telefone) => {
@@ -216,6 +254,25 @@ export function AcoesRespostaAutomatica({ inicio, fim, versao }) {
           <ul className="mt-3 space-y-0.5 text-xs text-slate-500">
             {pulos.map((p) => <li key={p.detalhe}>Não respondidas — {p.detalhe}: {p.n}</li>)}
           </ul>
+        )}
+        {locais.length > 0 && (
+          <div className="mt-4">
+            <p className="text-xs font-semibold text-slate-700">Últimas ações (registro do portal, na hora)</p>
+            <div className="mt-1 max-h-56 overflow-y-auto">
+              <table className="min-w-full text-xs">
+                <tbody>
+                  {locais.map((a, i) => (
+                    <tr key={i} className="border-t border-slate-100 align-top">
+                      <td className="whitespace-nowrap py-1 pr-2 text-slate-500">{horaBR(a.momento)}</td>
+                      <td className="whitespace-nowrap py-1 pr-2 text-slate-500">{a.telefone}</td>
+                      <td className={`whitespace-nowrap py-1 pr-2 font-medium ${a.acao === 'erro' ? 'text-rose-600' : 'text-slate-800'}`}>{ROTULO_ACAO_CURTO[a.acao] || a.acao}</td>
+                      <td className="break-words py-1 text-slate-600">{a.detalhe}{a.sinch_id ? ` · id Sinch ${a.sinch_id}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
         {dados.erros_recentes.length > 0 && (
           <div className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">

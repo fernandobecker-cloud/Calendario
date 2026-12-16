@@ -113,6 +113,9 @@ def _conexao() -> sqlite3.Connection:
                                                              enviado_em REAL NOT NULL,
                                                              PRIMARY KEY (tel_hash, grupo));
             CREATE TABLE IF NOT EXISTS whatsapp_auto_processadas (message_id TEXT PRIMARY KEY, em REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS whatsapp_auto_log (id INTEGER PRIMARY KEY AUTOINCREMENT, em REAL NOT NULL,
+                                                          message_id TEXT, telefone TEXT, categoria TEXT,
+                                                          acao TEXT, detalhe TEXT, sinch_id TEXT);
         """)
         _estado["banco_ok"] = True
     return conn
@@ -287,7 +290,41 @@ def descadastrar(identity: str) -> list[str]:
 
 # --- Processamento ------------------------------------------------------------------------
 
+_MAX_LOG_LOCAL = 300
+
+
+def _registrar_local(linha: dict[str, Any], acao: str, detalhe: str, sinch_id: str) -> None:
+    """Cópia no disco do portal (últimas ações), para a tela mostrar mesmo se o BigQuery falhar."""
+    try:
+        with _lock, _conexao() as conn:
+            conn.execute("INSERT INTO whatsapp_auto_log (em, message_id, telefone, categoria, acao, detalhe, sinch_id) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (time.time(), linha.get("message_id"), wr.mascarar(linha.get("telefone") or ""),
+                          linha.get("categoria"), acao, (detalhe or "")[:500], sinch_id or None))
+            conn.execute("DELETE FROM whatsapp_auto_log WHERE id <= (SELECT MAX(id) FROM whatsapp_auto_log) - ?",
+                         (_MAX_LOG_LOCAL,))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("whatsapp_auto: não gravei a ação no disco: %s", exc)
+
+
+def ultimas_acoes(limite: int = 50) -> list[dict[str, Any]]:
+    with _conexao() as conn:
+        linhas = conn.execute("SELECT em, message_id, telefone, categoria, acao, detalhe, sinch_id FROM whatsapp_auto_log "
+                              "ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
+    campos = ("em", "message_id", "telefone", "categoria", "acao", "detalhe", "sinch_id")
+    saida = []
+    for l in linhas:
+        d = dict(zip(campos, l))
+        d["momento"] = datetime.fromtimestamp(d.pop("em"), timezone.utc).isoformat()
+        saida.append(d)
+    return saida
+
+
 def _registrar(linha: dict[str, Any], acao: str, detalhe: str = "", contact_id: str = "", sinch_id: str = "") -> None:
+    # aparece no log do Render (sem o telefone completo)
+    log.warning("whatsapp_auto: %s msg=%s cat=%s %s %s", acao, linha.get("message_id"), linha.get("categoria"),
+                (detalhe or "")[:300], f"sinch={sinch_id}" if sinch_id else "")
+    _registrar_local(linha, acao, detalhe, sinch_id)
     try:
         garantir_tabela_acoes()
         erros = _cliente().insert_rows_json(tabela(TABELA_ACOES), [{
@@ -320,6 +357,31 @@ def decidir(linha: dict[str, Any], cfg: dict[str, Any]) -> tuple[str | None, str
 
 def processar(linha: dict[str, Any], identity: str) -> None:
     """Roda em segundo plano depois de gravar a resposta (não atrasa o 200 para a Sinch)."""
+    try:
+        _processar(linha, identity)
+    except Exception as exc:  # noqa: BLE001 - erro inesperado: registra para aparecer na tela e no log
+        log.exception("whatsapp_auto: falha inesperada em %s", linha.get("message_id"))
+        _registrar(linha, "erro", detalhe=f"falha inesperada: {exc}")
+
+
+def testar_envio(numero: str, usuario: str) -> dict[str, Any]:
+    """Envio de teste pela tela: manda um texto fixo e devolve o id da Sinch ou o erro exato."""
+    tel = wr.telefone(numero)
+    if len(tel) < 10:
+        raise ValueError("Número inválido: use DDD + número.")
+    if not credenciais_ok():
+        raise ValueError("Faltam SINCH_PROJECT_ID / SINCH_KEY_ID / SINCH_KEY_SECRET no Render.")
+    linha = {"message_id": f"teste:{int(time.time())}", "telefone": tel, "categoria": "teste"}
+    try:
+        sinch_id = enviar_texto(f"55{tel}", "Teste de envio do portal CRM (resposta automática do WhatsApp).")
+    except Exception as exc:  # noqa: BLE001
+        _registrar(linha, "erro", detalhe=f"envio de teste por {usuario}: {exc}")
+        raise RuntimeError(str(exc)) from exc
+    _registrar(linha, "teste", detalhe=f"envio de teste por {usuario}", sinch_id=sinch_id)
+    return {"sinch_message_id": sinch_id}
+
+
+def _processar(linha: dict[str, Any], identity: str) -> None:
     try:
         if not _primeira_vez(linha["message_id"]):
             return
