@@ -20,11 +20,12 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from google.cloud import bigquery
 from starlette.concurrency import run_in_threadpool
 
+from backend.services import whatsapp_auto as wa
 from backend.services import whatsapp_respostas as wr
 from backend.services.agente_planilha import PlanilhaErroBQ
 
@@ -47,7 +48,7 @@ def _segredo() -> str:
 
 
 @webhook_router.post("/whatsapp")
-async def receber_webhook(request: Request):
+async def receber_webhook(request: Request, tarefas: BackgroundTasks):
     segredo = _segredo()
     if not segredo:
         return JSONResponse({"detail": "Webhook ainda não configurado (SINCH_WEBHOOK_SECRET)."}, status_code=503)
@@ -73,6 +74,8 @@ async def receber_webhook(request: Request):
     except PlanilhaErroBQ as exc:
         log.error("webhook sinch: não gravou %s: %s", linha["message_id"], exc)
         return JSONResponse({"detail": "Falha ao gravar; tente de novo."}, status_code=500)
+    # resposta automática / descadastro: depois do 200, para a Sinch não esperar
+    tarefas.add_task(wa.processar, linha, linha.get("identity") or linha["telefone"])
     return {"ok": True}
 
 
@@ -345,3 +348,89 @@ async def resumo(
         "ultima_recebida": ultima.isoformat() if ultima else None,
         "ultimas_24h": int(status.get("ultimas_24h") or 0),
     }
+
+
+# --- Fase 2: resposta automática (configuração e acompanhamento) -------------------------
+
+def _usuario(request: Request) -> str:
+    user = getattr(request.state, "auth_user", None)
+    return getattr(user, "username", "") or "?"
+
+
+@router.get("/config")
+async def ler_config(request: Request):
+    _admin(request)
+    cfg = await run_in_threadpool(wa.config)
+    return {**cfg, "credenciais_ok": wa.credenciais_ok(), "padrao": wa.PADRAO}
+
+
+@router.put("/config")
+async def gravar_config(request: Request, corpo: dict = Body(...)):
+    _admin(request)
+    try:
+        cfg = await run_in_threadpool(wa.salvar, corpo, _usuario(request))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {**cfg, "credenciais_ok": wa.credenciais_ok(), "padrao": wa.PADRAO}
+
+
+def _acoes(ini: date, fim: date) -> dict[str, Any]:
+    from backend.event_sources import run_bigquery_records
+    from backend.routes import open_data as od
+    from backend.services.omni_campanhas import tabela
+
+    wa.garantir_tabela_acoes()
+    t = f"`{tabela(wa.TABELA_ACOES)}`"
+    params = [bigquery.ScalarQueryParameter("ini", "DATE", ini.isoformat()),
+              bigquery.ScalarQueryParameter("fim", "DATE", fim.isoformat())]
+    rodar = lambda sql: run_bigquery_records(sql, od.BASE_VENDAS_BQ_PROJECT,  # noqa: E731
+                                             location=od.EMARSYS_OPEN_DATA_LOCATION or None, timeout=60, params=params)
+    contagem = rodar(f"""
+SELECT acao, IF(acao = 'pulado', detalhe, categoria) AS detalhe, COUNT(*) AS n
+FROM {t} WHERE DATE(momento, '{_TZ}') BETWEEN @ini AND @fim AND acao != 'descadastro_resolvido'
+GROUP BY 1, 2 ORDER BY n DESC""")
+    erros = rodar(f"""
+SELECT momento, detalhe FROM {t}
+WHERE DATE(momento, '{_TZ}') BETWEEN @ini AND @fim AND acao = 'erro'
+ORDER BY momento DESC LIMIT 5""")
+    # Pendentes de qualquer data (até resolver), não só do período.
+    pendentes = run_bigquery_records(f"""
+SELECT telefone, MAX(momento) AS momento, ARRAY_AGG(detalhe ORDER BY momento DESC LIMIT 1)[OFFSET(0)] AS detalhe
+FROM {t}
+WHERE acao = 'descadastro_pendente'
+  AND telefone NOT IN (SELECT telefone FROM {t} WHERE acao IN ('descadastrado', 'descadastro_resolvido')
+                       AND telefone IS NOT NULL)
+GROUP BY telefone ORDER BY momento DESC LIMIT 500""", od.BASE_VENDAS_BQ_PROJECT,
+                                     location=od.EMARSYS_OPEN_DATA_LOCATION or None, timeout=60)
+    iso = lambda v: v.isoformat() if isinstance(v, datetime) else v  # noqa: E731
+    return {
+        "contagem": [{"acao": c["acao"], "detalhe": c.get("detalhe"), "n": int(c["n"])} for c in contagem],
+        "erros_recentes": [{"momento": iso(e["momento"]), "detalhe": e.get("detalhe")} for e in erros],
+        "descadastros_pendentes": [{"telefone": p["telefone"], "momento": iso(p["momento"]), "detalhe": p.get("detalhe")}
+                                   for p in pendentes],
+    }
+
+
+@router.get("/acoes")
+async def acoes(request: Request, inicio: str = Query(...), fim: str = Query(...)):
+    _admin(request)
+    try:
+        ini, fi = date.fromisoformat(inicio), date.fromisoformat(fim)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Datas inválidas (use AAAA-MM-DD).")
+    try:
+        return await run_in_threadpool(_acoes, ini, fi)
+    except PlanilhaErroBQ as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/descadastro-resolvido")
+async def descadastro_resolvido(request: Request, corpo: dict = Body(...)):
+    """Marca um descadastro pendente como feito à mão na Emarsys (sai da lista)."""
+    _admin(request)
+    tel = wr.telefone(corpo.get("telefone"))
+    if len(tel) < 10:
+        raise HTTPException(status_code=400, detail="Telefone inválido.")
+    linha = {"message_id": f"manual:{tel}:{int(time.time())}", "telefone": tel, "categoria": "descadastro"}
+    await run_in_threadpool(wa._registrar, linha, "descadastro_resolvido", f"feito à mão por {_usuario(request)}")
+    return {"ok": True}

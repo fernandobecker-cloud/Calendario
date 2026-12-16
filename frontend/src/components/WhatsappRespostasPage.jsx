@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { extrairDetalheErro } from './sacUtils'
+import { AcoesRespostaAutomatica, ConfigRespostaAutomatica } from './WhatsappAutoConfig'
 
 // Respostas dos clientes às campanhas de WhatsApp nativo (número da Sinch), na aba Adm.
-// Fase 1: o portal só grava o que chega pelo webhook da Sinch; ninguém recebe resposta automática.
+// O portal grava o que chega pelo webhook da Sinch e, se ligado, responde na hora (ver WhatsappAutoConfig).
 
 const ROTULO = {
   descadastro: 'Pediu para sair',
@@ -40,6 +41,7 @@ export default function WhatsappRespostasPage() {
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState('')
   const [filtro, setFiltro] = useState('')
+  const [versao, setVersao] = useState(0)
 
   const carregar = async () => {
     setCarregando(true)
@@ -49,6 +51,7 @@ export default function WhatsappRespostasPage() {
       const p = await res.json().catch(() => null)
       if (!res.ok) throw new Error(extrairDetalheErro(p) || `Erro ${res.status}`)
       setDados(p)
+      setVersao((v) => v + 1)
     } catch (e) {
       setErro(e.message)
     } finally {
@@ -67,7 +70,7 @@ export default function WhatsappRespostasPage() {
         <h2 className="text-lg font-semibold text-slate-900">Respostas de WhatsApp</h2>
         <p className="mt-1 text-sm text-slate-600">
           O que os clientes respondem às campanhas de WhatsApp nativo da Emarsys (número da Sinch). Esse dado não vem no
-          Open Data: chega pelo webhook da Sinch. Por enquanto o portal só registra; ninguém recebe resposta automática.
+          Open Data: chega pelo webhook da Sinch. A resposta automática é configurada no fim da página.
         </p>
 
         {dados && (
@@ -115,6 +118,8 @@ export default function WhatsappRespostasPage() {
               </div>
             ))}
           </section>
+
+          <AcoesRespostaAutomatica inicio={dados.inicio} fim={dados.fim} versao={versao} />
 
           <section className="grid gap-5 lg:grid-cols-2">
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-soft">
@@ -222,6 +227,8 @@ export default function WhatsappRespostasPage() {
           </section>
         </>
       )}
+
+      <ConfigRespostaAutomatica />
     </div>
   )
 }

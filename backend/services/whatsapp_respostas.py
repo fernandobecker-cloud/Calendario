@@ -70,6 +70,10 @@ _PALAVRAS = {
         r"\batend(ente|imento)\b", r"\bfalar com\b", r"\bajuda\b", r"\bsuporte\b", r"\bhumano\b",
         r"\bmeu pedido\b", r"\bpedido\b", r"\bentrega\b", r"\brastre", r"\btroca\b", r"\bgarantia\b",
         r"\bnota fiscal\b", r"\breclam", r"\bproblema\b", r"\bdefeito\b", r"\breembolso\b", r"\bestorno\b",
+        r"\bcancel", r"\bdevolu", r"\bbuyback\b", r"\btransito\b", r"\bcorreios\b", r"\btransportadora\b",
+        r"\bencomenda\b", r"\bcomprei\b", r"\bminha compra\b", r"\bchegou\b", r"\bchegar\b", r"\bprazo\b",
+        r"\bverificar\b", r"\bstatus\b", r"\bnao recebi\b", r"\bassistencia\b", r"\bconserto\b", r"\breparo\b",
+        r"\bnf\b", r"\bboleto\b", r"\bpagamento\b", r"\bpix\b", r"\bretirada\b", r"\bretirar\b",
     ],
     "interesse": [
         r"\bquero\b", r"\bpreco\b", r"\bvalor\b", r"\bquanto\b", r"\blink\b", r"\bcomprar\b",
@@ -163,6 +167,8 @@ def extrair(evento: dict[str, Any]) -> dict[str, Any] | None:
         "responde_a": str(contexto.get("message_id") or "") or None,
         "app_id": str(evento.get("app_id") or canal.get("app_id") or "") or None,
         "texto": texto[:_MAX_TEXTO],
+        # número completo como a Sinch mandou: só para responder, não é gravado (gravar usa o schema)
+        "identity": str(canal.get("identity") or ""),
     }
 
 
