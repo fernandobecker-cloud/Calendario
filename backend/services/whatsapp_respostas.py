@@ -110,7 +110,14 @@ def categorizar(tipo: str, texto: str) -> str:
 
 
 def telefone(identity: Any) -> str:
+    """DDD + celular com 11 dígitos. O WhatsApp entrega muitos celulares brasileiros antigos
+    sem o nono dígito (55 + DDD + 8 dígitos); aqui ele é recolocado para o número bater com a
+    lista de teste e com a base."""
     digitos = re.sub(r"\D", "", str(identity or ""))
+    if len(digitos) in (12, 13) and digitos.startswith("55"):
+        digitos = digitos[2:]
+    if len(digitos) == 10 and digitos[2] in "6789":
+        digitos = digitos[:2] + "9" + digitos[2:]
     return digitos[-11:]
 
 
