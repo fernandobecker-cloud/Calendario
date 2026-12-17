@@ -305,6 +305,9 @@ def _user_from_session(token: str) -> AuthUser | None:
     dono = usuarios.sessao(token)
     if dono is None:
         return None
+    # Sessao de login fixo cujo login saiu das variaveis do Render: nao vale mais (antes valia ate expirar).
+    if dono["origem"] == "fixo" and not _is_fixed_username(str(dono["login"]).lower()):
+        return None
     return AuthUser(username=dono["login"], role=dono["perfil"], nome=dono["nome"],
                     trocar_senha=dono["trocar_senha"], origem=dono["origem"], metodo=dono["metodo"])
 
