@@ -321,18 +321,25 @@ def _com_perfil(user: AuthUser) -> AuthUser:
 
 
 # Dados de cada aba: quem nao e admin so acessa se o perfil liberar a aba.
-# (A ordem importa: o primeiro prefixo que bater decide.)
+# (A ordem importa: o primeiro prefixo que bater decide.) "adm" = so admin (nenhum perfil tem essa aba).
+# Em /api/open-data so passa o que as abas de perfil usam; o resto (Perfil do Cliente, Base SMS,
+# exportacoes, Explorador de Tabelas...) e das telas do Adm.
+_SO_ADMIN = "adm"
 _ROTAS_POR_ABA: tuple[tuple[str, str], ...] = (
-    ("/api/open-data/emarsys/ultimos-disparos", "sac-disparos"),
+    ("/api/open-data/emarsys/ultimos-disparos", "sac-disparos"),  # inclui ultimos-disparos-email
     ("/api/open-data/comercial/garantia-estendida", "sac-disparos"),
     ("/api/open-data/npi", "resultados-npi"),
+    ("/api/open-data/campanha-detalhe", "calendario"),  # inclui campanha-detalhe-omni
+    *((f"/api/open-data/emarsys/{rota}", "resultado-geral") for rota in (
+        "monthly-revenue", "daily-revenue", "data-delay", "conversao-7dias", "receita-atribuida-canal",
+        "atribuida-top-produtos", "atribuida-top-categorias", "audit-receita-por-campanha",
+    )),
+    ("/api/open-data/", _SO_ADMIN),
     ("/api/relatorio-apple", "resultados-npi"),
     ("/api/projects", "projetos"),
     ("/api/tasks", "projetos"),
     ("/api/events", "calendario"),
-    ("/api/open-data/campanha-detalhe", "calendario"),
     ("/api/ga4/", "resultado-geral"),
-    ("/api/open-data/emarsys/", "resultado-geral"),
 )
 
 
@@ -343,6 +350,19 @@ def _aba_da_rota(path: str) -> str | None:
     return None
 
 
+def _autenticar_basic(username: str, password: str) -> AuthUser | str | None:
+    """Basic Auth (scripts) com o mesmo bloqueio do /api/login: 5 erros travam o login por 10 min."""
+    chave = usuarios.resolver_login(username)
+    if usuarios.bloqueado(chave):
+        return "bloqueado"
+    user = authenticate_user(chave, password)
+    if user is None:
+        usuarios.registra_erro(chave)
+        return None
+    usuarios.limpa_erros(chave)
+    return user
+
+
 def unauthorized_response() -> Response:
     # Sem "WWW-Authenticate: Basic": o navegador nao deve abrir a janelinha de login dele.
     return Response(status_code=401, content="Unauthorized")
@@ -350,6 +370,14 @@ def unauthorized_response() -> Response:
 
 # Com senha provisoria, a pessoa so consegue trocar a senha (ou sair).
 _ROTAS_DURANTE_TROCA = {"/api/me", "/api/me/password", "/api/logout"}
+
+
+_CABECALHOS_SEGURANCA = {
+    "X-Frame-Options": "SAMEORIGIN",  # nao abre dentro de site de terceiros (clickjacking)
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Strict-Transport-Security": "max-age=31536000",  # navegador so usa HTTPS
+}
 
 
 @app.middleware("http")
@@ -388,7 +416,10 @@ async def basic_auth_middleware(request: Request, call_next: Any) -> Response:
         # Basic continua aceito (scripts e compatibilidade); o portal usa a sessao.
         credentials = parse_basic_credentials(header)
         if credentials:
-            auth_user = await run_in_threadpool(authenticate_user, *credentials)
+            auth_user = await run_in_threadpool(_autenticar_basic, *credentials)
+            if auth_user == "bloqueado":
+                return Response(status_code=429, content='{"detail":"Muitas tentativas. Aguarde 10 minutos."}',
+                                media_type="application/json")
     if not auth_user:
         return unauthorized_response()
 
@@ -404,6 +435,15 @@ async def basic_auth_middleware(request: Request, call_next: Any) -> Response:
 
     request.state.auth_user = auth_user
     return await call_next(request)
+
+
+@app.middleware("http")
+async def cabecalhos_seguranca(request: Request, call_next: Any) -> Response:
+    # Registrado depois do de autenticacao = roda por fora dele: vale tambem para 401/403 e para o frontend.
+    response = await call_next(request)
+    for nome, valor in _CABECALHOS_SEGURANCA.items():
+        response.headers.setdefault(nome, valor)
+    return response
 
 
 def get_current_user(request: Request) -> AuthUser:
