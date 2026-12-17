@@ -178,9 +178,8 @@ def normalize_username(username: str) -> str:
 
 
 def is_auth_enabled() -> bool:
-    """Login exigido sempre que houver login fixo (variaveis de ambiente) ou usuario cadastrado."""
-    if is_single_auth_mode():
-        return bool(AUTH_USERNAME and AUTH_PASSWORD)
+    """Login exigido sempre que houver login fixo (variaveis de ambiente) ou usuario cadastrado.
+    Nao depende do AUTH_MODE: com AUTH_MODE=single e sem AUTH_USERNAME, o portal ficava aberto."""
     if has_env_auth():
         return True
     # No Render nunca abre sem login, nem se o banco de usuarios sumir (disco vazio).
@@ -212,6 +211,18 @@ def parse_basic_credentials(authorization_header: str | None) -> tuple[str, str]
 
 def authenticate_fixed_user(username_raw: str, password: str) -> AuthUser | None:
     """Logins fixos das variaveis de ambiente (acesso de emergencia / migracao)."""
+    # Modo single (antigo): AUTH_USERNAME e o admin. Sem ele, segue para os outros logins fixos.
+    if is_single_auth_mode() and AUTH_USERNAME and AUTH_PASSWORD:
+        try:
+            username = normalize_username(username_raw)
+            expected_username = normalize_username(AUTH_USERNAME)
+        except ValueError:
+            return None
+        if secrets.compare_digest(username, expected_username):
+            if secrets.compare_digest(password, AUTH_PASSWORD):
+                return AuthUser(username=expected_username, role="admin")
+            return None
+
     if has_env_auth():
         try:
             username = normalize_username(username_raw)
@@ -261,20 +272,6 @@ def authenticate_fixed_user(username_raw: str, password: str) -> AuthUser | None
             return AuthUser(username=expected_viewer, role="user")
 
         return None
-
-    if is_single_auth_mode():
-        try:
-            username = normalize_username(username_raw)
-            expected_username = normalize_username(AUTH_USERNAME)
-        except ValueError:
-            return None
-
-        if not secrets.compare_digest(username, expected_username):
-            return None
-        if not secrets.compare_digest(password, AUTH_PASSWORD):
-            return None
-
-        return AuthUser(username=expected_username, role="admin")
 
     return None
 
