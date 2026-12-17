@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router'
 import App from './App'
 import { clearCredentials, isStoredAuthenticated, logoutServer } from './auth'
 import GanttPage from './components/gantt/GanttPage'
