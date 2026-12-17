@@ -10,6 +10,7 @@ com dois pedidos no período conta uma vez, a partir do primeiro Faturado).
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -23,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.event_sources import run_bigquery_records
 from backend.routes import open_data as od
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/eventos-externos", tags=["eventos-externos"])
 
 TABELA = os.getenv("EMARSYS_OPEN_DATA_EXTERNAL_EVENTS_TABLE", "external_events_1091660394").strip()
@@ -136,6 +138,59 @@ def _nomes_eventos() -> tuple[dict[int, str], str]:
     except Exception:  # noqa: BLE001 - sem API, usa a lista fixa
         pass
     return dict(_NOMES_PADRAO), "lista fixa"
+
+
+_cache_usos: dict[int, tuple[float, list[dict[str, Any]] | None]] = {}
+
+
+def ler_usos(dados: Any) -> list[dict[str, Any]]:
+    """Resposta de /event/{id}/usages -> [{tipo, nome, status}]. O formato exato não está na
+    documentação pública: aceita {"programs": [...], "emails": [...]} ou uma lista de objetos."""
+    saida: list[dict[str, Any]] = []
+
+    def item(obj: Any, tipo: str) -> None:
+        if isinstance(obj, dict):
+            nome = obj.get("name") or obj.get("title") or obj.get("program_name") or obj.get("email_name")
+            if nome or obj.get("id"):
+                saida.append({"tipo": str(obj.get("type") or tipo or ""),
+                              "nome": str(nome or f"id {obj.get('id')}"),
+                              "status": obj.get("status")})
+        elif isinstance(obj, (str, int)) and str(obj):
+            saida.append({"tipo": tipo, "nome": str(obj), "status": None})
+
+    if isinstance(dados, dict):
+        for chave, valor in dados.items():
+            if isinstance(valor, list):
+                for v in valor:
+                    item(v, chave)
+    elif isinstance(dados, list):
+        for v in dados:
+            item(v, "")
+    return saida
+
+
+def _usos_evento(evento_id: int) -> list[dict[str, Any]] | None:
+    """Programas/e-mails que usam o evento (API da Emarsys, cache de 6 h; falha, 10 min). None = sem resposta."""
+    guardado = _cache_usos.get(evento_id)
+    if guardado and time.monotonic() - guardado[0] < (6 * 3600 if guardado[1] is not None else 600):
+        return guardado[1]
+    try:
+        from backend.services.emarsys_client import EmarsysClient
+
+        dados = EmarsysClient()._request("GET", f"/event/{evento_id}/usages").get("data")
+        usos: list[dict[str, Any]] | None = None if dados is None else ler_usos(dados)
+    except Exception as exc:  # noqa: BLE001 - sem permissão ou fora do ar: a coluna fica sem dado
+        log.warning("eventos externos: usos do evento %s falharam: %s", evento_id, exc)
+        usos = None
+    _cache_usos[evento_id] = (time.monotonic(), usos)
+    return usos
+
+
+def _usos_eventos(ids: list[int]) -> dict[int, list[dict[str, Any]] | None]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(zip(ids, pool.map(_usos_evento, ids)))
 
 
 def _tabela() -> str:
@@ -378,6 +433,10 @@ async def monitor(
         raise HTTPException(status_code=422, detail=f"Escolha no maximo {MAX_DIAS} dias.")
     nomes, fonte_nomes = await run_in_threadpool(_nomes_eventos)
     volume = await run_in_threadpool(_volume, inicio, fim)
+    tipos = montar_volume(volume, nomes)
+    usos = await run_in_threadpool(_usos_eventos, [t["id"] for t in tipos])
+    for t in tipos:
+        t["usos"] = usos.get(t["id"])
     sequencia = await run_in_threadpool(_sequencia, inicio, fim, prazo)
     try:
         atraso = montar_atraso(await run_in_threadpool(_atraso, inicio, fim))
@@ -391,7 +450,7 @@ async def monitor(
         "dias_ainda_abertos": dias_recentes,
         "faturado_id": FATURADO, "microstatus_id": MICROSTATUS,
         "fonte_nomes": fonte_nomes,
-        "tipos": montar_volume(volume, nomes),
+        "tipos": tipos,
         "sequencia": montar_sequencia(sequencia),
         "atraso": atraso,
         "gerado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),

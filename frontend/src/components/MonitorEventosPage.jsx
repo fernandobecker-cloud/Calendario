@@ -348,6 +348,24 @@ function ConsultaEvento() {
   )
 }
 
+const TIPO_USO = { programs: 'Programa', program: 'Programa', emails: 'E-mail', email: 'E-mail' }
+
+function Usos({ usos }) {
+  if (usos === undefined || usos === null) {
+    return <span className="text-xs text-slate-400" title="A API da Emarsys não respondeu (permissão externalevent.usages?)">?</span>
+  }
+  if (!usos.length) {
+    return <span className="text-xs font-medium text-amber-700" title="Chega na Emarsys, mas nenhum programa ou e-mail usa">Nenhum uso</span>
+  }
+  const texto = (u) => `${TIPO_USO[String(u.tipo).toLowerCase()] ? `${TIPO_USO[String(u.tipo).toLowerCase()]}: ` : ''}${u.nome}${u.status ? ` (${u.status})` : ''}`
+  return (
+    <div className="max-w-xs text-xs text-slate-600" title={usos.map(texto).join('\n')}>
+      {usos.slice(0, 3).map((u, i) => <p key={i} className="truncate">{texto(u)}</p>)}
+      {usos.length > 3 && <p className="text-slate-400">+{usos.length - 3} (passe o mouse)</p>}
+    </div>
+  )
+}
+
 export default function MonitorEventosPage() {
   const [inicio, setInicio] = useState(hojeISO(-12))
   const [fim, setFim] = useState(hojeISO(-5))
@@ -487,7 +505,7 @@ export default function MonitorEventosPage() {
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                <tr><th className="px-3 py-2">Evento</th><th className="px-3 py-2 text-right">ID</th><th className="px-3 py-2 text-right">Eventos</th><th className="px-3 py-2 text-right">Por dia</th><th className="px-3 py-2">Último</th></tr>
+                <tr><th className="px-3 py-2">Evento</th><th className="px-3 py-2 text-right">ID</th><th className="px-3 py-2 text-right">Eventos</th><th className="px-3 py-2 text-right">Por dia</th><th className="px-3 py-2">Último</th><th className="px-3 py-2">Usado em</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {dados.tipos.map((t) => (
@@ -500,6 +518,7 @@ export default function MonitorEventosPage() {
                     <td className={`px-3 py-2 whitespace-nowrap ${dados.inclui_hoje && silencioAnormal(t, dados.inicio, dados.fim) ? 'font-semibold text-rose-700' : 'text-slate-600'}`}>
                       {dataHora(t.ultimo)}{dados.inclui_hoje ? ` · ${horasTexto(t.horas_sem_evento)}` : ''}
                     </td>
+                    <td className="px-3 py-2"><Usos usos={t.usos} /></td>
                   </tr>
                 ))}
               </tbody>
