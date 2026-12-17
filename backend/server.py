@@ -112,9 +112,12 @@ def is_single_auth_mode() -> bool:
     return AUTH_MODE in {"single", "simple"}
 
 
-def has_dual_env_auth() -> bool:
-    """Dois usuarios configurados via variaveis de ambiente (sem SQLite)."""
-    return bool(AUTH_USERNAME and AUTH_PASSWORD and AUTH_USERNAME_2 and AUTH_PASSWORD_2)
+def has_env_auth() -> bool:
+    """Algum login fixo (usuario + senha) nas variaveis de ambiente. Cada par vale sozinho:
+    da para deixar so o de admin (AUTH_USERNAME_2) e tirar os compartilhados."""
+    pares = ((AUTH_USERNAME, AUTH_PASSWORD), (AUTH_USERNAME_2, AUTH_PASSWORD_2),
+             (AUTH_USERNAME_3, AUTH_PASSWORD_3), (AUTH_USERNAME_4, AUTH_PASSWORD_4))
+    return any(u and p for u, p in pares)
 
 
 class UpdatePasswordPayload(BaseModel):
@@ -178,7 +181,10 @@ def is_auth_enabled() -> bool:
     """Login exigido sempre que houver login fixo (variaveis de ambiente) ou usuario cadastrado."""
     if is_single_auth_mode():
         return bool(AUTH_USERNAME and AUTH_PASSWORD)
-    if has_dual_env_auth():
+    if has_env_auth():
+        return True
+    # No Render nunca abre sem login, nem se o banco de usuarios sumir (disco vazio).
+    if os.getenv("RENDER"):
         return True
     return bool(usuarios.listar())
 
@@ -206,14 +212,14 @@ def parse_basic_credentials(authorization_header: str | None) -> tuple[str, str]
 
 def authenticate_fixed_user(username_raw: str, password: str) -> AuthUser | None:
     """Logins fixos das variaveis de ambiente (acesso de emergencia / migracao)."""
-    if has_dual_env_auth():
+    if has_env_auth():
         try:
             username = normalize_username(username_raw)
         except ValueError:
             return None
 
         try:
-            expected_admin = normalize_username(AUTH_USERNAME_2)
+            expected_admin = normalize_username(AUTH_USERNAME_2) if AUTH_PASSWORD_2 else None
         except ValueError:
             expected_admin = None
 
@@ -244,6 +250,8 @@ def authenticate_fixed_user(username_raw: str, password: str) -> AuthUser | None
                     return AuthUser(username=expected_sac, role="sac")
                 return None
 
+        if not AUTH_PASSWORD:
+            return None
         try:
             expected_viewer = normalize_username(AUTH_USERNAME)
         except ValueError:
