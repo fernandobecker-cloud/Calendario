@@ -350,6 +350,33 @@ function ConsultaEvento() {
 
 const TIPO_USO = { programs: 'Programa', program: 'Programa', emails: 'E-mail', email: 'E-mail' }
 
+// Grupos por lógica de negócio, pelo nome do evento (sem acento, minúsculo). O primeiro que bater decide,
+// por isso os mais específicos vêm antes (ex.: "Cancelamento_buyback" é Buyback, não Pedido).
+const GRUPOS_EVENTO = [
+  ['Buyback / troca', /buyback|trade|troca/],
+  ['iPlace Club', /club|clube|cobranca|assinatura|finaliza|renova|sustenta|mensalidade/],
+  ['Pagamentos (Hoje Pay)', /pay|credito|limite/],
+  ['Transacional de pedido', /pedido|recebido|aprovad|faturad|microstatus|entreg|envi|despach|transport|separa|retirad|cancel|pagament|boleto|pix|nota|estorno|devolu/],
+  ['Cadastro e acesso', /token|senha|cadastr|login|verifica|confirm/],
+  ['Navegação e interesse', /orc|carrinho|wishlist|favorit|visualiz|interesse|lead/],
+]
+const OUTROS = 'Outros'
+const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const grupoDoEvento = (nome) => (GRUPOS_EVENTO.find(([, re]) => re.test(semAcento(nome))) || [OUTROS])[0]
+
+function agrupar(tipos) {
+  const grupos = new Map()
+  for (const t of tipos) {
+    const g = grupoDoEvento(t.nome)
+    if (!grupos.has(g)) grupos.set(g, { nome: g, eventos: 0, itens: [] })
+    const grupo = grupos.get(g)
+    grupo.eventos += t.eventos
+    grupo.itens.push(t)
+  }
+  // Maior volume primeiro; "Outros" sempre por último.
+  return [...grupos.values()].sort((a, b) => (a.nome === OUTROS) - (b.nome === OUTROS) || b.eventos - a.eventos)
+}
+
 function Usos({ usos }) {
   if (usos === undefined || usos === null) {
     return <span className="text-xs text-slate-400" title="A API da Emarsys não respondeu (permissão externalevent.usages?)">?</span>
@@ -443,8 +470,6 @@ export default function MonitorEventosPage() {
         {erro && <p className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-700">{erro}</p>}
       </section>
 
-      <ConsultaEvento />
-
       {carregando && !dados && <p className="text-sm text-slate-500">Consultando o Open Data (pode levar alguns segundos)…</p>}
 
       {seq && (
@@ -507,11 +532,19 @@ export default function MonitorEventosPage() {
               <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                 <tr><th className="px-3 py-2">Evento</th><th className="px-3 py-2 text-right">ID</th><th className="px-3 py-2 text-right">Eventos</th><th className="px-3 py-2 text-right">Por dia</th><th className="px-3 py-2">Último</th><th className="px-3 py-2">Usado em</th></tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {dados.tipos.map((t) => (
+              {agrupar(dados.tipos).map((g) => (
+              <tbody key={g.nome} className="divide-y divide-slate-100">
+                <tr className="bg-slate-100/70">
+                  <td className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{g.nome}</td>
+                  <td className="px-3 py-1.5 text-right text-xs text-slate-500">{g.itens.length} evento(s)</td>
+                  <td className="px-3 py-1.5 text-right text-xs font-semibold text-slate-700">{num(g.eventos)}</td>
+                  <td className="px-3 py-1.5 text-right text-xs text-slate-600">{num(Math.round(g.eventos / diasNoPeriodo(dados.inicio, dados.fim)))}</td>
+                  <td colSpan={2} />
+                </tr>
+                {g.itens.map((t) => (
                   <tr key={t.id} onClick={() => setTipoSel(t.id)}
                     className={`cursor-pointer hover:bg-slate-50 ${t.id === Number(tipoSel) ? 'bg-indigo-50' : ''}`}>
-                    <td className="px-3 py-2 font-medium text-slate-800">{t.nome || '—'}</td>
+                    <td className="py-2 pl-6 pr-3 font-medium text-slate-800">{t.nome || '—'}</td>
                     <td className="px-3 py-2 text-right text-slate-500">{t.id}</td>
                     <td className="px-3 py-2 text-right">{num(t.eventos)}</td>
                     <td className="px-3 py-2 text-right">{num(Math.round(t.eventos / diasNoPeriodo(dados.inicio, dados.fim)))}</td>
@@ -522,10 +555,13 @@ export default function MonitorEventosPage() {
                   </tr>
                 ))}
               </tbody>
+              ))}
             </table>
           </div>
         </section>
       )}
+
+      <ConsultaEvento />
     </div>
   )
 }
