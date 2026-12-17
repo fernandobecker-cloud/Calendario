@@ -353,6 +353,8 @@ const TIPO_USO = { programs: 'Programa', program: 'Programa', emails: 'E-mail', 
 // Grupos por lógica de negócio, pelo nome do evento (sem acento, minúsculo). O primeiro que bater decide,
 // por isso os mais específicos vêm antes (ex.: "Cancelamento_buyback" é Buyback, não Pedido).
 const GRUPOS_EVENTO = [
+  // "at_" no começo = assistência técnica (ex.: at_pronto_retirada, at_lembrete). Antes de Pedido por causa do "retirada".
+  ['Assistência técnica', /^at[_\-\s]|assistencia|tecnic|reparo|conserto/],
   ['Buyback / troca', /buyback|trade|troca/],
   ['iPlace Club', /club|clube|cobranca|assinatura|finaliza|renova|sustenta|mensalidade/],
   ['Pagamentos (Hoje Pay)', /pay|credito|limite/],
