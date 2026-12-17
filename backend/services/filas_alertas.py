@@ -196,9 +196,8 @@ def _postar(url: str, cartao: dict[str, Any]) -> str | None:
 
 
 def _link() -> str | None:
-    base = os.getenv("PORTAL_URL_PUBLICA", "https://calendario-39gp.onrender.com").rstrip("/")
-    chave = os.getenv("FILAS_LINK_CHAVE", "").strip()
-    return f"{base}/filas/{chave}" if chave else None
+    """O link dos gerentes, sem login, foi desativado (era para a Black): os avisos vão sem botão."""
+    return None
 
 
 def _min(valor: float | None) -> str:

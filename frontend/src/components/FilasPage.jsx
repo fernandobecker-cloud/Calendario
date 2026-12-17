@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { DiagnosticoFilas } from './CatalogoAgentePage'
 
 // Painel das filas de atendimento na Omnichat, lojas por regional.
-// - Link dos gerentes, sem login (/filas/<chave>): só as lojas.
-// - Aba Filas do portal (admin): o mesmo painel com o televendas e o diagnóstico.
+// Aba Filas do portal (só admin): lojas, televendas e diagnóstico. O link dos gerentes, sem login,
+// foi desativado depois da Black.
 // Atualiza sozinho.
 
 const ATUALIZA_MS = 30000
@@ -497,15 +497,14 @@ function FunilCampanhas() {
   )
 }
 
-export default function FilasPage({ chave, admin = false }) {
+export default function FilasPage({ admin = false }) {
   const [dados, setDados] = useState(null)
   const [erro, setErro] = useState('')
   const [abertas, setAbertas] = useState({})
 
   const carregar = useCallback(async () => {
     try {
-      const url = admin ? '/api/agente-ia/fila/painel' : `/api/publico/filas?chave=${encodeURIComponent(chave)}`
-      const res = await fetch(url)
+      const res = await fetch('/api/agente-ia/fila/painel')
       const payload = await res.json().catch(() => null)
       if (!res.ok) throw new Error(payload?.detail || `Erro ${res.status}`)
       setDados(payload)
@@ -513,7 +512,7 @@ export default function FilasPage({ chave, admin = false }) {
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Não consegui atualizar o painel.')
     }
-  }, [chave, admin])
+  }, [])
 
   useEffect(() => {
     if (!admin) document.title = 'Filas de atendimento · iPlace'
@@ -524,7 +523,7 @@ export default function FilasPage({ chave, admin = false }) {
 
   const zerar = async () => {
     if (!window.confirm('Zerar o painel das filas e começar a contar a partir de agora?\n\n'
-      + 'Vale para a aba Filas, o link dos gerentes e a fila do televendas da Ana. O histórico no BigQuery é mantido.')) return
+      + 'Vale para a aba Filas e a fila do televendas da Ana. O histórico no BigQuery é mantido.')) return
     try {
       const res = await fetch('/api/agente-ia/fila/zerar', { method: 'POST' })
       const payload = await res.json().catch(() => null)
@@ -572,12 +571,6 @@ export default function FilasPage({ chave, admin = false }) {
 
         {dados && (
           <>
-            {admin && dados.link_filas && (
-              <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-                Link dos gerentes (só lojas, sem o televendas):{' '}
-                <a href={dados.link_filas} target="_blank" rel="noreferrer" className="break-all text-indigo-700 underline">{dados.link_filas}</a>
-              </p>
-            )}
             <div className={`grid gap-4 ${'televendas' in dados ? 'lg:grid-cols-2' : ''}`}>
               {'televendas' in dados && (dados.televendas ? (
                 <Resumo titulo="Televendas" dados={dados.televendas} />

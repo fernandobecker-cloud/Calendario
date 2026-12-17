@@ -24,7 +24,6 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from backend.routes.filas_publico import chave_do_link
 from backend.services import agente_filas, agente_planilha, agente_site, agente_televendas, filas_alertas, omni_campanhas
 
 router = APIRouter(prefix="/api/agente-ia", tags=["agente-ia"])
@@ -262,20 +261,10 @@ def _config_televendas() -> dict | None:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-def _link_filas(request: Request) -> str | None:
-    chave = chave_do_link()
-    if not chave:
-        return None
-    base = str(request.base_url).rstrip("/")
-    if base.startswith("http://") and "localhost" not in base and "127.0.0.1" not in base:
-        base = "https://" + base[len("http://"):]  # atras do proxy da Render
-    return f"{base}/filas/{chave}"
-
-
 @router.get("/televendas")
 def ver_televendas(request: Request):
     _exigir_admin(request)
-    return {"config": _config_televendas(), "fila": _fila_do_agente(), "link_filas": _link_filas(request)}
+    return {"config": _config_televendas(), "fila": _fila_do_agente()}
 
 
 @router.put("/televendas")
@@ -291,7 +280,7 @@ async def salvar_televendas(request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except agente_planilha.PlanilhaErroBQ as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"config": config, "fila": _fila_do_agente(), "link_filas": _link_filas(request)}
+    return {"config": config, "fila": _fila_do_agente()}
 
 
 @router.get("/televendas/config")
@@ -337,9 +326,9 @@ async def receber_status_de_campanha(request: Request):
 
 @router.get("/fila/painel")
 def painel_das_filas_admin(request: Request):
-    """Aba Filas do portal: o mesmo painel do link dos gerentes, com o televendas."""
+    """Aba Filas do portal (admin): lojas e televendas."""
     _exigir_admin(request)
-    return {**agente_filas.painel(com_televendas=True), "link_filas": _link_filas(request)}
+    return {**agente_filas.painel(com_televendas=True)}
 
 
 @router.post("/fila/zerar")

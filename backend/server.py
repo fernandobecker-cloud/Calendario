@@ -41,7 +41,6 @@ from backend.routes.carga_vendas import router as carga_vendas_router
 from backend.routes.cupons_voucher import router as cupons_voucher_router
 from backend.routes.relatorio_apple import router as relatorio_apple_router
 from backend.routes.agente_catalogo import router as agente_catalogo_router
-from backend.routes.filas_publico import router as filas_publico_router
 from backend.routes.usuarios import perfis_router, router as usuarios_router
 from backend.routes.eventos_externos import router as eventos_externos_router
 from backend.routes.whatsapp_respostas import router as whatsapp_respostas_router, webhook_router as sinch_webhook_router
@@ -79,7 +78,6 @@ app.include_router(carga_vendas_router)
 app.include_router(cupons_voucher_router)
 app.include_router(relatorio_apple_router)
 app.include_router(agente_catalogo_router)
-app.include_router(filas_publico_router)
 app.include_router(usuarios_router)
 app.include_router(perfis_router)
 app.include_router(eventos_externos_router)
