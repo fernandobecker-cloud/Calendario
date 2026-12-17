@@ -43,6 +43,8 @@ export function ConfigRespostaAutomatica() {
   const [salvando, setSalvando] = useState(false)
   const [salvo, setSalvo] = useState('')
   const [teste, setTeste] = useState({ numero: '', enviando: false, ok: '', erro: '' })
+  const [aberto, setAberto] = useState(false)
+  const [sujo, setSujo] = useState(false)
 
   const enviarTeste = async () => {
     const numero = teste.numero || (cfg.numeros_teste || [])[0] || ''
@@ -60,15 +62,17 @@ export function ConfigRespostaAutomatica() {
   const aplicar = (p) => {
     setCfg(p)
     setTesteTexto((p.numeros_teste || []).join('\n'))
+    setSujo(false)
   }
   useEffect(() => { chamar('/api/whatsapp-respostas/config').then(aplicar).catch((e) => setErro(e.message)) }, [])
 
   if (!cfg) return erro ? <p className="text-sm text-rose-600">{erro}</p> : <p className="text-sm text-slate-400">Carregando configuração…</p>
 
-  const muda = (campo, valor) => { setCfg({ ...cfg, [campo]: valor }); setSalvo('') }
+  const muda = (campo, valor) => { setCfg({ ...cfg, [campo]: valor }); setSalvo(''); setSujo(true) }
   const mudaResp = (grupo, campo, valor) => {
     setCfg({ ...cfg, respostas: { ...cfg.respostas, [grupo]: { ...cfg.respostas[grupo], [campo]: valor } } })
     setSalvo('')
+    setSujo(true)
   }
   const previa = (texto) => (texto || '')
     .replaceAll('{link_atendimento}', cfg.link_atendimento || '⚠ link de atendimento vazio')
@@ -107,9 +111,20 @@ export function ConfigRespostaAutomatica() {
             intervalo, o que também evita conversa em loop com robôs de outras empresas.
           </p>
         </div>
+        <button type="button" onClick={() => setAberto(!aberto)}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          {aberto ? 'Fechar configuração' : 'Abrir configuração'}
+        </button>
+      </div>
+      <p className={`mt-3 rounded-lg px-3 py-2 text-xs ${modo[1]}`}>
+        {modo[0]}
+        {!aberto && sujo && <span className="ml-1 font-semibold text-rose-700">Há alterações não salvas: abra e salve, ou recarregue a página para descartar.</span>}
+        {!aberto && cfg.atualizado_em && <span className="ml-1 opacity-75">Última alteração: {horaBR(cfg.atualizado_em)}{cfg.atualizado_por ? ` por ${cfg.atualizado_por}` : ''}.</span>}
+      </p>
+      {aberto && (<>
+      <div className="mt-3">
         <Chave ligado={cfg.ativo} onChange={(v) => muda('ativo', v)} rotulo={<b>{cfg.ativo ? 'Ligada' : 'Desligada'}</b>} />
       </div>
-      <p className={`mt-3 rounded-lg px-3 py-2 text-xs ${modo[1]}`}>{modo[0]}</p>
       {!cfg.credenciais_ok && (
         <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
           Faltam as variáveis SINCH_PROJECT_ID, SINCH_KEY_ID e SINCH_KEY_SECRET no Render: sem elas nada é enviado.
@@ -119,7 +134,7 @@ export function ConfigRespostaAutomatica() {
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm text-slate-600">
           Números de teste <span className="text-xs text-slate-400">Um por linha. Preenchido = só eles recebem. Vazio = todos.</span>
-          <textarea rows={3} value={testeTexto} onChange={(e) => { setTesteTexto(e.target.value); setSalvo('') }}
+          <textarea rows={3} value={testeTexto} onChange={(e) => { setTesteTexto(e.target.value); setSalvo(''); setSujo(true) }}
             placeholder="11 98765-4321" className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" />
         </label>
         <div className="flex flex-col gap-3">
@@ -202,6 +217,7 @@ export function ConfigRespostaAutomatica() {
         {erro && <span className="text-sm text-rose-600">{erro}</span>}
         {cfg.atualizado_em && <span className="text-xs text-slate-400">Última alteração: {horaBR(cfg.atualizado_em)} por {cfg.atualizado_por}</span>}
       </div>
+      </>)}
     </section>
   )
 }

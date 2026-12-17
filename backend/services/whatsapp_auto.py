@@ -338,6 +338,24 @@ def _registrar(linha: dict[str, Any], acao: str, detalhe: str = "", contact_id: 
         log.warning("whatsapp_auto: não registrei a ação %s: %s", acao, exc)
 
 
+PREFIXO_TEXTO_ENVIADO = "auto:"
+
+
+def _guardar_texto_enviado(message_id: str, texto: str) -> None:
+    """Texto que mandamos, na mesma tabela (e com o mesmo prazo de 30 dias) do texto recebido,
+    com o id "auto:<mensagem do cliente>". Serve para a consulta de conversa."""
+    try:
+        wr.garantir_tabelas()
+        _cliente().insert_rows_json(
+            tabela(wr.TABELA_TEXTO),
+            [{"message_id": PREFIXO_TEXTO_ENVIADO + message_id, "recebido_em": datetime.now(timezone.utc).isoformat(),
+              "texto": texto[:1000]}],
+            row_ids=[PREFIXO_TEXTO_ENVIADO + message_id], timeout=_TIMEOUT_S,
+        )
+    except Exception as exc:  # noqa: BLE001 - não pode derrubar a resposta
+        log.warning("whatsapp_auto: não guardei o texto enviado: %s", exc)
+
+
 def decidir(linha: dict[str, Any], cfg: dict[str, Any]) -> tuple[str | None, str]:
     """(texto a enviar ou None, motivo). Não olha o limite por pessoa (ver processar)."""
     if not cfg.get("ativo"):
@@ -372,12 +390,14 @@ def testar_envio(numero: str, usuario: str) -> dict[str, Any]:
     if not credenciais_ok():
         raise ValueError("Faltam SINCH_PROJECT_ID / SINCH_KEY_ID / SINCH_KEY_SECRET no Render.")
     linha = {"message_id": f"teste:{int(time.time())}", "telefone": tel, "categoria": "teste"}
+    texto = "Teste de envio do portal CRM (resposta automática do WhatsApp)."
     try:
-        sinch_id = enviar_texto(f"55{tel}", "Teste de envio do portal CRM (resposta automática do WhatsApp).")
+        sinch_id = enviar_texto(f"55{tel}", texto)
     except Exception as exc:  # noqa: BLE001
         _registrar(linha, "erro", detalhe=f"envio de teste por {usuario}: {exc}")
         raise RuntimeError(str(exc)) from exc
     _registrar(linha, "teste", detalhe=f"envio de teste por {usuario}", sinch_id=sinch_id)
+    _guardar_texto_enviado(linha["message_id"], texto)
     return {"sinch_message_id": sinch_id}
 
 
@@ -426,6 +446,7 @@ def _processar(linha: dict[str, Any], identity: str) -> None:
         _registrar(linha, "erro", detalhe=str(exc))
         return
     _marcar_resposta(tel, grupo)
+    _guardar_texto_enviado(linha["message_id"], texto)
     _registrar(linha, "respondido", detalhe=grupo, contact_id=contact_id, sinch_id=sinch_id)
 
 

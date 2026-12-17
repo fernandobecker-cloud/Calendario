@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { extrairDetalheErro } from './sacUtils'
 import { AcoesRespostaAutomatica, ConfigRespostaAutomatica } from './WhatsappAutoConfig'
+import WhatsappConversa from './WhatsappConversa'
 
 // Respostas dos clientes às campanhas de WhatsApp nativo (número da Sinch), na aba Adm.
 // O portal grava o que chega pelo webhook da Sinch e, se ligado, responde na hora (ver WhatsappAutoConfig).
@@ -249,6 +250,8 @@ export default function WhatsappRespostasPage() {
           </section>
         </>
       )}
+
+      <WhatsappConversa />
 
       <ConfigRespostaAutomatica />
     </div>
