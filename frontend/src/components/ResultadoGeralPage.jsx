@@ -205,7 +205,7 @@ export default function ResultadoGeralPage({ currentRole }) {
 
         const [atribuida, ga4, abandoned, daily] = await Promise.all([
           fetchJson(`/api/open-data/emarsys/monthly-revenue?${params}`),
-          fetchJson(`/api/ga4/crm/monthly?year=${year}&month=${month}`),
+          fetchJson(`/api/ga4/crm/monthly?year=${year}&month=${month}&start=${startDate}&end=${endDate || startDate}`),
           fetchJson(`/api/ga4/acoes-cupom?start=${startDate}&end=${endDate || startDate}`),
           fetchJson(`/api/open-data/emarsys/daily-revenue?${dailyParams}`),
         ])
@@ -1333,7 +1333,8 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey, currentRole }) {
     setGa4Loading(true)
     setGa4Error('')
     try {
-      const response = await fetch(`/api/ga4/crm/monthly?year=${reportYear}&month=${reportMonth}`)
+      const periodo = (startDate && endDate) ? `&start=${startDate}&end=${endDate}` : ''
+      const response = await fetch(`/api/ga4/crm/monthly?year=${reportYear}&month=${reportMonth}${periodo}`)
       let payload = null
       try { payload = await response.json() } catch (_) { payload = null }
       if (!response.ok) {
@@ -1349,7 +1350,7 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey, currentRole }) {
     } finally {
       setGa4Loading(false)
     }
-  }, [reportMonth, reportYear])
+  }, [endDate, reportMonth, reportYear, startDate])
 
   const loadCrmAssists = useCallback(async () => {
     setCrmAssistsLoading(true)
@@ -1421,7 +1422,8 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey, currentRole }) {
     setCrmFunnelLoading(true)
     setCrmFunnelError('')
     try {
-      const response = await fetch(`/api/ga4/crm-funnel?year=${reportYear}&month=${reportMonth}`)
+      const periodo = (startDate && endDate) ? `&start=${startDate}&end=${endDate}` : ''
+      const response = await fetch(`/api/ga4/crm-funnel?year=${reportYear}&month=${reportMonth}${periodo}`)
       let payload = null
       try { payload = await response.json() } catch (_) { payload = null }
       if (!response.ok) {
@@ -1436,7 +1438,7 @@ function DiretaDetalhadaView({ startDate, endDate, refreshKey, currentRole }) {
     } finally {
       setCrmFunnelLoading(false)
     }
-  }, [reportMonth, reportYear])
+  }, [endDate, reportMonth, reportYear, startDate])
 
   const loadComparison = useCallback(async (start, end) => {
     if (!start || !end) return

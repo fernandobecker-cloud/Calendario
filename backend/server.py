@@ -27,6 +27,7 @@ from backend.ga4_client import (
     get_coupon_orders,
     get_crm_ltv,
     get_crm_monthly_report,
+    get_crm_period_report,
     get_crm_range_report,
     get_item_sales,
     get_sessions_yesterday,
@@ -828,6 +829,8 @@ def ga4_test(property_id: str | None = Query(default=None)) -> dict[str, int]:
 def ga4_crm_monthly(
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
     property_id: str | None = Query(default=None),
 ) -> dict[str, Any]:
     effective_property_id = (property_id or "").strip() or GA4_PROPERTY_ID
@@ -835,6 +838,9 @@ def ga4_crm_monthly(
         raise HTTPException(status_code=500, detail="Variavel GA4_PROPERTY_ID nao configurada")
 
     try:
+        # Com start/end usa o periodo escolhido na tela (antes so o mes da data inicial).
+        if start and end:
+            return get_crm_period_report(effective_property_id, start, end)
         return get_crm_monthly_report(effective_property_id, year, month)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -1022,6 +1028,8 @@ def ga4_vendas_npi(
 def ga4_crm_funnel(
     year: int | None = Query(default=None, ge=2000, le=2100),
     month: int | None = Query(default=None, ge=1, le=12),
+    start: str | None = Query(default=None),
+    end: str | None = Query(default=None),
 ) -> dict[str, Any]:
     effective_property_id = GA4_PROPERTY_ID
     if not effective_property_id:
@@ -1031,7 +1039,7 @@ def ga4_crm_funnel(
     target_month = month if month is not None else date.today().month
 
     try:
-        return get_crm_funnel(effective_property_id, target_year, target_month)
+        return get_crm_funnel(effective_property_id, target_year, target_month, start, end)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:

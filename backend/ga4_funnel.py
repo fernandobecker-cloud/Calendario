@@ -20,6 +20,7 @@ from backend.ga4_client import (
     _get_ga4_client,
     _month_date_range,
     _resolve_property_resource,
+    _validate_iso_date,
 )
 
 CRM_FUNNEL_EVENTS = {
@@ -37,9 +38,15 @@ def _safe_rate(numerator: float, denominator: float) -> float:
     return round(numerator / denominator, 6)
 
 
-def get_crm_funnel(property_id: str, year: int | None = None, month: int | None = None) -> dict[str, Any]:
+def get_crm_funnel(
+    property_id: str,
+    year: int | None = None,
+    month: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
     """
-    Retorna funil de CRM para um mes/ano.
+    Retorna funil de CRM para um periodo (start/end) ou, sem periodo, para um mes/ano.
 
     year/month opcionais; quando ausentes usa o mes atual.
     """
@@ -53,7 +60,12 @@ def get_crm_funnel(property_id: str, year: int | None = None, month: int | None 
         raise RuntimeError("Ano invalido")
 
     property_resource = _resolve_property_resource(property_id)
-    start_date, end_date = _month_date_range(target_year, target_month)
+    if start and end:
+        start_date, end_date = _validate_iso_date(start), _validate_iso_date(end)
+        if start_date > end_date:
+            raise RuntimeError("Periodo invalido: start deve ser menor ou igual a end")
+    else:
+        start_date, end_date = _month_date_range(target_year, target_month)
 
     event_filter = FilterExpression(
         filter=Filter(

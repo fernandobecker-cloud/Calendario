@@ -269,6 +269,35 @@ def get_crm_monthly_report(property_id: str, year: int, month: int) -> dict[str,
     }
 
 
+def _mesma_data_ano_anterior(d: date) -> date:
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:  # 29/02
+        return d.replace(year=d.year - 1, day=28)
+
+
+def get_crm_period_report(property_id: str, start_date: str, end_date: str) -> dict[str, Any]:
+    """Como get_crm_monthly_report, mas para um periodo livre: compara com as mesmas datas do ano anterior."""
+    start = _validate_iso_date(start_date)
+    end = _validate_iso_date(end_date)
+    if start > end:
+        raise RuntimeError("Periodo invalido: start deve ser menor ou igual a end")
+    vazio = {"sessions": 0, "totalUsers": 0, "transactions": 0, "purchaseRevenue": 0.0}
+    normalizado = _normalize_period_to_today(start, end)
+    if normalizado is None:
+        current_year, last_year = dict(vazio), dict(vazio)
+    else:
+        start, end = normalizado
+        prev_start = _mesma_data_ano_anterior(date.fromisoformat(start)).isoformat()
+        prev_end = _mesma_data_ano_anterior(date.fromisoformat(end)).isoformat()
+        property_resource = _resolve_property_resource(property_id)
+        client = _get_ga4_client()
+        current_year = _run_crm_report(client, property_resource, start, end)
+        last_year = _run_crm_report(client, property_resource, prev_start, prev_end)
+    variation = {k: _percentage_variation(current_year[k], last_year[k]) for k in vazio}
+    return {"current_year": current_year, "last_year": last_year, "variation": variation}
+
+
 def get_crm_range_report(property_id: str, start_date: str, end_date: str) -> dict[str, Any]:
     """Retorna métricas CRM GA4 para um intervalo de datas livre (YYYY-MM-DD)."""
     property_resource = _resolve_property_resource(property_id)
